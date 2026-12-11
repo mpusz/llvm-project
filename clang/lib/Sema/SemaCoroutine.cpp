@@ -2259,10 +2259,18 @@ ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
   }
 
   // A default argument rebuilt at a call site: the context is the caller's.
+  // A default argument reached through another one (the library form,
+  // `ctx_t current_coroutine_context(ctx_t = __builtin_...())` used as a
+  // default argument, as std::source_location::current() is) is diagnosed at
+  // the outermost call, the one the user wrote (CWG2631).
   if (const auto &DI = Rec.DelayedDefaultInitializationContext) {
     UseLoc = DI->Loc;
     if (auto *P = dyn_cast_if_present<ParmVarDecl>(DI->Decl))
       Param = P;
+    for (const ExpressionEvaluationContextRecord &Outer :
+         llvm::reverse(ExprEvalContexts))
+      if (Outer.DelayedDefaultInitializationContext)
+        UseLoc = Outer.DelayedDefaultInitializationContext->Loc;
   }
   SourceLocation Loc = UseLoc.isValid() ? UseLoc : BuiltinLoc;
 

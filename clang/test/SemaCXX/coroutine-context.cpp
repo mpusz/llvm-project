@@ -123,3 +123,23 @@ task wrong() {
   co_await wrong_type(); // expected-error {{no viable conversion from 'ctx_t' to 'int'}}
                          // expected-note@#wrong {{in the default argument of parameter 'c' of 'wrong_type', used here}}
 }
+
+// The library form, as std::source_location::current() is written: an ordinary
+// function whose own default argument is the builtin. The nested default
+// argument is evaluated at the outermost call site.
+namespace library_form {
+inline ctx_t current_coroutine_context(ctx_t c = __builtin_current_coroutine_context()) { return c; } // expected-note 2 {{in the default argument of parameter 'c' of 'current_coroutine_context', used here}}
+
+task callee(ctx_t = current_coroutine_context());
+
+task caller() { co_await callee(); }                                  // ok: caller's context
+task in_body() { ctx_t c = current_coroutine_context(); (void)c; co_return; } // ok
+task wrapper() { return callee(); }   // expected-error {{'__builtin_current_coroutine_context()' used in 'wrapper', which is not a coroutine}} \
+                                      // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
+task lambda_in_coroutine() {
+  auto l = [] { return callee(); };   // expected-error {{'__builtin_current_coroutine_context()' used in 'operator()', which is not a coroutine}} \
+                                      // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
+  (void)l;
+  co_return;
+}
+} // namespace library_form

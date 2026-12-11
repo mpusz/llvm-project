@@ -37,6 +37,19 @@ task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.c
     included. Diagnostic: "must take the context as a parameter and pass it on";
   - where the promise has no member `context()`;
   - where `context()` does not convert to the parameter's type.
+- **The library form.** Users are not meant to write the builtin. As with
+  `std::source_location::current()`, the library provides an ordinary function
+  whose own default argument is the builtin:
+
+  ```cpp
+  inline frame_context current_coroutine_context(
+      frame_context c = __builtin_current_coroutine_context()) { return c; }
+
+  task<int> leaf(int x, frame_context ctx = current_coroutine_context());
+  ```
+
+  The nested default argument is evaluated at the outermost call site
+  (CWG2631), and a misuse is diagnosed there, at the call the user wrote.
 - **Templates:** checked in each instantiation.
 - **Unevaluated operands** (`decltype`, `sizeof`, `requires`): nothing is
   evaluated, and no coroutine is needed.
@@ -91,11 +104,13 @@ struct awaiter {
    member initializer and a namespace-scope initializer are ill-formed. A
    lambda that is itself a coroutine uses its own promise. Is that the intended
    rule?
-3. **Nested default arguments.** Clang does not rebuild a default argument
-   reached through another default argument (`NestedDefaultChecking`). A
-   placeholder that reaches codegen unresolved is reported as unsupported. The
-   wording has to say that it is resolved at the outermost call. This case is
-   not tested.
+3. **Nested default arguments.** The library form above (a function whose own
+   default argument is the builtin, used as a default argument) works and is
+   tested: the builtin is resolved, and diagnosed, at the outermost call. The
+   wording has to say so, as [support.srcloc.cons] does for
+   `source_location::current()`. Deeper nesting written by users (a default
+   argument whose expression calls a user function whose default argument
+   calls the library function) is not tested.
 4. **Unevaluated operands.** `decltype(f())` outside a coroutine is
    well-formed in the prototype. The wording should say that the
    "only in a coroutine" requirement applies only where the expression is
