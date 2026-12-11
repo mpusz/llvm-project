@@ -1,0 +1,142 @@
+# Prototype: caller context and "stopped" for coroutines
+
+This branch prototypes two coroutine extensions for a future WG21 paper. It is
+an experiment, not a proposal for upstream Clang. The tests are
+`clang/test/SemaCXX/coroutine-context.cpp`,
+`clang/test/SemaCXX/coroutine-await-stopped.cpp` and
+`clang/test/CodeGenCoroutines/coro-await-stopped.cpp`. The library side, with
+the examples and benchmarks that use it, is in mp-coro
+(`mp-coro/experimental/lang_task.h`).
+
+## 1. `__builtin_current_coroutine_context()`
+
+This is the prototype spelling of the proposed `std::current_coroutine_context()`.
+
+```cpp
+task<int> leaf(int x, frame_context ctx = __builtin_current_coroutine_context());
+
+task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.context()
+```
+
+- **In a default argument:** the expression is a placeholder of the parameter's
+  type. It is rebuilt at every call site, with the same machinery as
+  `__builtin_source_location()` (CWG2631). At the call site it becomes
+  `promise.context()` of the coroutine that encloses the call, copy-initialized
+  to the parameter's type.
+- **Written directly in a coroutine body:** it is `promise.context()` of that
+  coroutine. Its type is the type of that call, without reference and
+  cv-qualifiers.
+- **When it is checked:** whether the enclosing function is a coroutine is known
+  only at the end of its body, so uses are recorded and resolved in
+  `ActOnFinishFunctionBody`.
+- **It is ill-formed:**
+  - outside any function (a namespace-scope initializer or a default member
+    initializer);
+  - in a function that is not a coroutine, a lambda inside a coroutine
+    included. Diagnostic: "must take the context as a parameter and pass it on";
+  - where the promise has no member `context()`;
+  - where `context()` does not convert to the parameter's type.
+- **Templates:** checked in each instantiation.
+- **Unevaluated operands** (`decltype`, `sizeof`, `requires`): nothing is
+  evaluated, and no coroutine is needed.
+
+## 2. "Stopped" reported by the awaiter (variant B)
+
+```cpp
+struct awaiter {
+  bool await_ready();
+  void await_suspend(std::coroutine_handle<>);
+  bool await_stopped();   // new, optional
+  T await_resume();
+};
+```
+
+- **When it is asked:** on every path that would call `await_resume()`, after
+  `await_ready()` returns true or after the coroutine is resumed. This includes
+  the `initial_suspend()` awaiter, but not the `final_suspend()` one.
+- **On true:** the coroutine leaves every scope, as when it is destroyed while
+  suspended:
+  - destructors run;
+  - no `catch` sees it, `catch (...)` included;
+  - `unhandled_exception()` is not called.
+
+  Then `promise.return_stopped()` runs, then the final suspend point. Codegen is
+  a branch through cleanups to one `coro.stopped` block before `coro.final`.
+  There is no ABI change: no frame field and no new `coroutine_handle` member.
+- **An awaiter that cannot stop:** it either has no `await_stopped`, or has a
+  `static constexpr` `await_stopped()` that evaluates to `false`. Then the check
+  is not emitted, and the promise needs no `return_stopped()`.
+- **Ill-formed:**
+  - an awaiter that may stop, in a coroutine whose promise does not declare
+    `return_stopped()`. This was decided: a legacy coroutine adapts through a
+    library adaptor such as `stopped_as_exception`;
+  - an `await_stopped()` result that is not contextually convertible to `bool`;
+  - a `promise.return_stopped()` that is potentially throwing. It runs outside
+    every handler of the body, just like `final_suspend()`.
+- **Not done yet:** handler blocks (`stopped { }`). The library adaptors
+  (`stopped_as_optional`, `stopped_as_exception`) cover that need.
+
+## 3. Wording questions this prototype raised
+
+1. **Type of the placeholder.** In a default argument the expression has the
+   parameter's type with reference and cv-qualifiers removed, since the
+   coroutine (and so `promise.context()`) is not yet known. Should the wording
+   say that the default argument is an initializer that is "replaced at the
+   call site by `promise.context()`"? Or should the expression have a type of
+   its own, for example a deduced type?
+2. **Which coroutine is "enclosing".** The prototype takes the innermost
+   function, so a lambda inside a coroutine is not the coroutine. A default
+   member initializer and a namespace-scope initializer are ill-formed. A
+   lambda that is itself a coroutine uses its own promise. Is that the intended
+   rule?
+3. **Nested default arguments.** Clang does not rebuild a default argument
+   reached through another default argument (`NestedDefaultChecking`). A
+   placeholder that reaches codegen unresolved is reported as unsupported. The
+   wording has to say that it is resolved at the outermost call. This case is
+   not tested.
+4. **Unevaluated operands.** `decltype(f())` outside a coroutine is
+   well-formed in the prototype. The wording should say that the
+   "only in a coroutine" requirement applies only where the expression is
+   potentially evaluated.
+5. **When the check happens.** "Is a coroutine" is a property of the whole
+   body, so a use before the first `co_await` is only diagnosed at the end of
+   the body. A direct use in a body gets its type from the promise found
+   through `coroutine_traits` on the signature, before the function is known to
+   be a coroutine. That needs words.
+6. **`std::` spelling.** `std::current_coroutine_context()` cannot be an
+   ordinary library function, because its value depends on the call site of
+   the function whose default argument it is. It needs compiler support, like
+   `std::source_location::current()`. Should it be a keyword-like expression,
+   or a library function with "magic" semantics like `source_location`?
+7. **"May stop", statically.** The prototype says an awaiter cannot stop when
+   it has no member named `await_stopped`, or when that member is a `static
+   constexpr` function whose call is a constant expression equal to `false`. A
+   non-static `constexpr` member is not treated as "cannot stop", because
+   evaluating it would need an object. Is that rule acceptable, or should
+   there be a trait or a type (`std::false_type await_stopped()`)?
+8. **"Declares the member" `return_stopped`.** The prototype uses name lookup,
+   as for `return_void`. A constrained `return_stopped()` whose constraint is
+   not satisfied still counts as declared, and the call then fails. Keep
+   lookup, or use "the call is well-formed"?
+9. **`initial_suspend`.** The prototype honors `await_stopped()` there: the
+   body is skipped, the parameter copies are destroyed, then
+   `return_stopped()` runs, then `final_suspend()`. The ideas document left
+   this open.
+10. **`final_suspend`.** It is never asked, because the coroutine is already
+    complete. The prototype recognizes it by the callee name `final_suspend`
+    of the implicit `co_await`. The wording simply excludes it.
+11. **`co_yield`.** It is asked like `co_await`: a generator whose consumer
+    stops can end with `return_stopped()`. Is that intended?
+12. **A destructor that throws on the stop path.** The stop is a jump through
+    the cleanups, so no handler and no `unhandled_exception()` sees the stop
+    itself. But in the prototype a destructor that throws on that path behaves
+    as one that throws during a `break`: a `catch` that encloses the destroyed
+    object catches it, the coroutine goes on from that handler, and the stop is
+    lost (the coroutine may end with `return_void()`). This is a hole in the
+    prototype, not a design choice. Should the
+    wording say this, or say that the exception calls `std::terminate`, as an
+    exception from a destructor during the destruction of a suspended
+    coroutine does?
+13. **`return_stopped()` must be non-throwing.** This mirrors
+    [dcl.fct.def.coroutine]/15 for `final_suspend`. Should it be stated in the
+    same paragraph?

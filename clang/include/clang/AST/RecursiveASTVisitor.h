@@ -3174,6 +3174,11 @@ DEF_TRAVERSE_STMT(CoyieldExpr, {
     ShouldVisitChildren = false;
   }
 })
+DEF_TRAVERSE_STMT(CoroutineContextExpr, {
+  // The resolved expression (promise.context()) is implicit code.
+  if (!getDerived().shouldVisitImplicitCode())
+    ShouldVisitChildren = false;
+})
 
 DEF_TRAVERSE_STMT(ConceptSpecializationExpr, {
   TRY_TO(TraverseConceptReference(S->getConceptReference()));

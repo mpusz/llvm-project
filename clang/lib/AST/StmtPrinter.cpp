@@ -2932,6 +2932,10 @@ void StmtPrinter::VisitDependentCoawaitExpr(DependentCoawaitExpr *S) {
   PrintExpr(S->getOperand());
 }
 
+void StmtPrinter::VisitCoroutineContextExpr(CoroutineContextExpr *) {
+  OS << "__builtin_current_coroutine_context()";
+}
+
 void StmtPrinter::VisitCoyieldExpr(CoyieldExpr *S) {
   OS << "co_yield ";
   PrintExpr(S->getOperand());

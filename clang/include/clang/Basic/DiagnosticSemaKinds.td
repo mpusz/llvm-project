@@ -13300,6 +13300,36 @@ def err_coroutine_promise_final_suspend_requires_nothrow : Error<
 def note_coroutine_function_declare_noexcept : Note<
   "must be declared with 'noexcept'"
 >;
+
+// Prototype: "stopped" signalled by the awaiter (await_stopped/return_stopped).
+def err_coroutine_await_stopped_without_return_stopped : Error<
+  "awaiter type %0 may report a stop through 'await_stopped()', but the "
+  "promise type %1 does not declare the member 'return_stopped()'">;
+def note_await_stopped_declared_here : Note<
+  "'await_stopped()' declared here; a 'static constexpr' 'await_stopped()' "
+  "returning false declares that the awaiter never stops">;
+def note_await_stopped_no_bool_conversion : Note<
+  "return type of 'await_stopped' is required to be contextually convertible "
+  "to 'bool'">;
+def err_coroutine_return_stopped_requires_nothrow : Error<
+  "the expression '__promise.return_stopped()' is required to be "
+  "non-throwing">;
+
+// Prototype: __builtin_current_coroutine_context().
+def err_coroutine_context_outside_coroutine : Error<
+  "'__builtin_current_coroutine_context()' can only be used in the body of "
+  "a coroutine or in a default argument">;
+def err_coroutine_context_not_coroutine : Error<
+  "'__builtin_current_coroutine_context()' used in %0, which is not a "
+  "coroutine">;
+def note_coroutine_context_pass_explicitly : Note<
+  "a function that is not a coroutine must take the context as a parameter "
+  "and pass it on">;
+def err_coroutine_context_no_member : Error<
+  "'__builtin_current_coroutine_context()' requires the promise type %0 of "
+  "the enclosing coroutine to declare the member 'context()'">;
+def note_coroutine_context_default_argument : Note<
+  "in the default argument of parameter %0 of %1, used here">;
 def warn_always_inline_coroutine : Warning<
   "this coroutine may be split into pieces; not every piece is guaranteed to be inlined"
   >,

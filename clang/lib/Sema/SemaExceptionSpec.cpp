@@ -1200,6 +1200,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Expr::CoawaitExprClass:
   case Expr::ConditionalOperatorClass:
   case Expr::CoyieldExprClass:
+  case Expr::CoroutineContextExprClass:
   case Expr::CXXRewrittenBinaryOperatorClass:
   case Expr::CXXStdInitializerListExprClass:
   case Expr::DesignatedInitExprClass:

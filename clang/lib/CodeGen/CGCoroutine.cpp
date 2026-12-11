@@ -64,6 +64,12 @@ struct clang::CodeGen::CGCoroData {
   // statements jumps to this point after calling return_xxx promise member.
   CodeGenFunction::JumpDest FinalJD;
 
+  // A suspend point whose awaiter reports a stop (await_stopped() is true)
+  // jumps here through the cleanups of every scope it is in; this block calls
+  // promise.return_stopped() and continues to the final suspend point.
+  CodeGenFunction::JumpDest StoppedJD;
+  unsigned StoppedCount = 0;
+
   // Stores the llvm.coro.id emitted in the function so that we can supply it
   // as the first argument to coro.begin, coro.alloc and coro.free intrinsics.
   // Note: llvm.coro.id returns a token that cannot be directly expressed in a
@@ -338,6 +344,22 @@ static LValueOrRValue emitSuspendExpression(CodeGenFunction &CGF, CGCoroData &Co
 
   // Emit await_resume expression.
   CGF.EmitBlock(ReadyBlock);
+
+  // Every path to await_resume (resumed, not suspended, or a suspension
+  // vetoed by await_suspend) first asks the awaiter whether it stopped. If so,
+  // leave every scope (running destructors; no handler is entered) and go to
+  // promise.return_stopped() and the final suspend point.
+  if (const Expr *Stopped = S.getStoppedExpr();
+      Stopped && Kind != AwaitKind::Final) {
+    assert(Coro.StoppedJD.isValid() && "no destination for a stop");
+    BasicBlock *StoppedBlock = CGF.createBasicBlock(Prefix + Twine(".stopped"));
+    BasicBlock *ResumeBlock = CGF.createBasicBlock(Prefix + Twine(".resume"));
+    CGF.EmitBranchOnBoolExpr(Stopped, StoppedBlock, ResumeBlock, 0);
+    CGF.EmitBlock(StoppedBlock);
+    ++Coro.StoppedCount;
+    CGF.EmitBranchThroughCleanup(Coro.StoppedJD);
+    CGF.EmitBlock(ResumeBlock);
+  }
 
   // Exception handling requires additional IR. If the 'await_resume' function
   // is marked as 'noexcept', we avoid generating this additional IR.
@@ -1026,6 +1048,9 @@ void CodeGenFunction::EmitCoroutineBody(const CoroutineBodyStmt &S) {
     EHStack.pushCleanup<CallCoroEnd>(EHCleanup);
 
     CurCoro.Data->CleanupJD = getJumpDestInCurrentScope(CleanupBB);
+    BasicBlock *StoppedBB = createBasicBlock("coro.stopped");
+    if (S.getStoppedHandler())
+      CurCoro.Data->StoppedJD = getJumpDestInCurrentScope(StoppedBB);
     CurCoro.Data->CurrentAwaitKind = AwaitKind::Init;
     CurCoro.Data->ExceptionHandler = S.getExceptionHandler();
     EmitStmt(S.getInitSuspendStmt());
@@ -1069,7 +1094,19 @@ void CodeGenFunction::EmitCoroutineBody(const CoroutineBodyStmt &S) {
     // See if we need to generate final suspend.
     const bool CanFallthrough = Builder.GetInsertBlock();
     const bool HasCoreturns = CurCoro.Data->CoreturnCount > 0;
-    if (CanFallthrough || HasCoreturns) {
+    const bool HasStops = CurCoro.Data->StoppedCount > 0;
+    if (HasStops) {
+      // Every scope of the body has been left: promise.return_stopped(), then
+      // the final suspend point.
+      if (CanFallthrough)
+        EmitBranch(FinalBB);
+      EmitBlock(StoppedBB);
+      EmitStmt(S.getStoppedHandler());
+    } else {
+      // Nothing may stop: the block was never inserted nor branched to.
+      delete StoppedBB;
+    }
+    if (CanFallthrough || HasCoreturns || HasStops) {
       EmitBlock(FinalBB);
       CurCoro.Data->CurrentAwaitKind = AwaitKind::Final;
       EmitStmt(S.getFinalSuspendStmt());

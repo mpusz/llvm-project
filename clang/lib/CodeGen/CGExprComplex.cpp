@@ -125,6 +125,15 @@ public:
   ComplexPairTy VisitCoyieldExpr(CoyieldExpr *S) {
     return CGF.EmitCoyieldExpr(*S).getComplexVal();
   }
+  ComplexPairTy VisitCoroutineContextExpr(CoroutineContextExpr *E) {
+    if (Expr *R = E->getResolvedExpr())
+      return Visit(R);
+    CGF.ErrorUnsupported(E, "unresolved coroutine context");
+    llvm::Type *EltTy =
+        CGF.ConvertType(E->getType()->castAs<ComplexType>()->getElementType());
+    llvm::Value *U = llvm::PoisonValue::get(EltTy);
+    return ComplexPairTy(U, U);
+  }
   ComplexPairTy VisitUnaryCoawait(const UnaryOperator *E) {
     return Visit(E->getSubExpr());
   }

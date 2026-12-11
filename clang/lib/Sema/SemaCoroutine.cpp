@@ -294,6 +294,9 @@ struct ReadySuspendResumeResult {
   Expr *Results[3];
   OpaqueValueExpr *OpaqueValue;
   bool IsInvalid;
+  // The awaiter's await_stopped(), contextually converted to bool, when the
+  // awaiter may report a stop.
+  Expr *Stopped = nullptr;
 };
 
 static ExprResult buildMemberCall(Sema &S, Expr *Base, SourceLocation Loc,
@@ -346,6 +349,46 @@ static Expr *maybeTailCall(Sema &S, QualType RetType, Expr *E,
   return S.MaybeCreateExprWithCleanups(JustAddress);
 }
 
+/// If \p Call calls a static constexpr member function, evaluate it without
+/// the object: an awaiter whose 'static constexpr bool await_stopped()'
+/// returns false declares statically that it never stops.
+static std::optional<bool> evaluateStaticAwaitStopped(Sema &S, Expr *Call,
+                                                      SourceLocation Loc) {
+  auto *CE = dyn_cast<CallExpr>(Call);
+  if (!CE)
+    return std::nullopt;
+  auto *MD = dyn_cast_or_null<CXXMethodDecl>(CE->getCalleeDecl());
+  if (!MD || !MD->isStatic() || !MD->isConstexpr())
+    return std::nullopt;
+
+  Sema::TentativeAnalysisScope Trap(S);
+  EnterExpressionEvaluationContext Eval(
+      S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  ExprResult Ref = S.BuildDeclRefExpr(MD, MD->getType(), VK_LValue, Loc);
+  if (Ref.isInvalid())
+    return std::nullopt;
+  ExprResult C = S.BuildCallExpr(nullptr, Ref.get(), Loc, {}, Loc);
+  if (C.isInvalid())
+    return std::nullopt;
+  C = S.PerformContextuallyConvertToBool(C.get());
+  if (C.isInvalid())
+    return std::nullopt;
+  Expr::EvalResult R;
+  if (!C.get()->EvaluateAsConstantExpr(R, S.Context) || R.HasSideEffects ||
+      !R.Val.isInt())
+    return std::nullopt;
+  return R.Val.getInt().getBoolValue();
+}
+
+/// True if \p Operand is the call promise.final_suspend() of an implicit
+/// final suspend point.
+static bool isFinalSuspendOperand(const Expr *Operand) {
+  if (const auto *CE = dyn_cast<CallExpr>(Operand->IgnoreImplicit()))
+    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(CE->getCalleeDecl()))
+      return FD->getIdentifier() && FD->getName() == "final_suspend";
+  return false;
+}
+
 /// Build calls to await_ready, await_suspend, and await_resume for a co_await
 /// expression.
 /// The generated AST tries to clean up temporary objects as early as
@@ -359,7 +402,8 @@ static Expr *maybeTailCall(Sema &S, QualType RetType, Expr *E,
 /// ExprWithCleanups to clean up the awaiter associated with the co_await
 /// expression.
 static ReadySuspendResumeResult buildCoawaitCalls(Sema &S, VarDecl *CoroPromise,
-                                                  SourceLocation Loc, Expr *E) {
+                                                  SourceLocation Loc, Expr *E,
+                                                  bool IsFinalSuspend = false) {
   OpaqueValueExpr *Operand = new (S.Context)
       OpaqueValueExpr(Loc, E->getType(), VK_LValue, E->getObjectKind(), E);
 
@@ -439,6 +483,49 @@ static ReadySuspendResumeResult buildCoawaitCalls(Sema &S, VarDecl *CoroPromise,
       } else
         Calls.Results[ACT::ACT_Suspend] =
             S.MaybeCreateExprWithCleanups(AwaitSuspend);
+    }
+  }
+
+  // Prototype: an awaiter may declare 'bool await_stopped()'. It is asked
+  // after the coroutine is resumed (or did not suspend) and before
+  // await_resume(), at every suspend point except the final one. On true the
+  // coroutine leaves every scope, then promise.return_stopped() runs, then the
+  // final suspend point.
+  CXXRecordDecl *AwaiterRD = E->getType()->getAsCXXRecordDecl();
+  if (!IsFinalSuspend && AwaiterRD && AwaiterRD->hasDefinition() &&
+      lookupMember(S, "await_stopped", AwaiterRD, Loc)) {
+    ExprResult StoppedCall =
+        buildMemberCall(S, Operand, Loc, "await_stopped", {});
+    if (StoppedCall.isInvalid()) {
+      Calls.IsInvalid = true;
+    } else if (!StoppedCall.get()->isTypeDependent()) {
+      auto *CE = dyn_cast<CallExpr>(StoppedCall.get());
+      ExprResult Conv = S.PerformContextuallyConvertToBool(StoppedCall.get());
+      if (Conv.isInvalid()) {
+        if (CE && CE->getDirectCallee())
+          S.Diag(CE->getDirectCallee()->getBeginLoc(),
+                 diag::note_await_stopped_no_bool_conversion);
+        Calls.IsInvalid = true;
+      } else if (std::optional<bool> Constant =
+                     evaluateStaticAwaitStopped(S, StoppedCall.get(), Loc);
+                 Constant && !*Constant) {
+        // Statically never stops: no check, nothing required of the promise.
+      } else {
+        QualType PromiseType = CoroPromise->getType();
+        CXXRecordDecl *PromiseRD = PromiseType->getAsCXXRecordDecl();
+        if (PromiseRD && !PromiseType->isDependentType() &&
+            !lookupMember(S, "return_stopped", PromiseRD, Loc)) {
+          // A stop no handler may see: without the hook it is ill-formed.
+          S.Diag(Loc, diag::err_coroutine_await_stopped_without_return_stopped)
+              << E->getType() << PromiseType;
+          if (CE && CE->getDirectCallee())
+            S.Diag(CE->getDirectCallee()->getLocation(),
+                   diag::note_await_stopped_declared_here);
+          Calls.IsInvalid = true;
+        } else {
+          Calls.Stopped = S.MaybeCreateExprWithCleanups(Conv.get());
+        }
+      }
     }
   }
 
@@ -965,14 +1052,20 @@ ExprResult Sema::BuildResolvedCoawaitExpr(SourceLocation Loc, Expr *Operand,
   SourceLocation CallLoc = Awaiter->getExprLoc();
 
   // Build the await_ready, await_suspend, await_resume calls.
-  ReadySuspendResumeResult RSS =
-      buildCoawaitCalls(*this, Coroutine->CoroutinePromise, CallLoc, Awaiter);
+  ReadySuspendResumeResult RSS = buildCoawaitCalls(
+      *this, Coroutine->CoroutinePromise, CallLoc, Awaiter,
+      /*IsFinalSuspend=*/IsImplicit && isFinalSuspendOperand(Operand));
   if (RSS.IsInvalid)
     return ExprError();
 
-  Expr *Res = new (Context)
+  auto *Res = new (Context)
       CoawaitExpr(Loc, Operand, Awaiter, RSS.Results[0], RSS.Results[1],
                   RSS.Results[2], RSS.OpaqueValue, IsImplicit);
+  if (RSS.Stopped) {
+    Res->setStoppedExpr(RSS.Stopped);
+    if (Coroutine->FirstStoppableAwaitLoc.isInvalid())
+      Coroutine->FirstStoppableAwaitLoc = Loc;
+  }
 
   return Res;
 }
@@ -1027,9 +1120,14 @@ ExprResult Sema::BuildCoyieldExpr(SourceLocation Loc, Expr *E) {
   if (RSS.IsInvalid)
     return ExprError();
 
-  Expr *Res =
+  auto *Res =
       new (Context) CoyieldExpr(Loc, Operand, E, RSS.Results[0], RSS.Results[1],
                                 RSS.Results[2], RSS.OpaqueValue);
+  if (RSS.Stopped) {
+    Res->setStoppedExpr(RSS.Stopped);
+    if (Coroutine->FirstStoppableAwaitLoc.isInvalid())
+      Coroutine->FirstStoppableAwaitLoc = Loc;
+  }
 
   return Res;
 }
@@ -1290,8 +1388,8 @@ bool CoroutineStmtBuilder::buildDependentStatements() {
   assert(!this->IsPromiseDependentType &&
          "coroutine cannot have a dependent promise type");
   this->IsValid = makeOnException() && makeOnFallthrough() &&
-                  makeGroDeclAndReturnStmt() && makeReturnOnAllocFailure() &&
-                  makeNewAndDeleteExpr();
+                  makeOnStopped() && makeGroDeclAndReturnStmt() &&
+                  makeReturnOnAllocFailure() && makeNewAndDeleteExpr();
   return this->IsValid;
 }
 
@@ -1811,6 +1909,38 @@ bool CoroutineStmtBuilder::makeOnFallthrough() {
   return true;
 }
 
+bool CoroutineStmtBuilder::makeOnStopped() {
+  // Form 'p.return_stopped();', run after an awaiter reported a stop and every
+  // scope of the body was left, just before the final suspend point.
+  assert(!IsPromiseDependentType &&
+         "cannot make statement while the promise type is dependent");
+  if (Fn.FirstStoppableAwaitLoc.isInvalid())
+    return true;
+  // A missing member was diagnosed at the suspend point.
+  if (!lookupMember(S, "return_stopped", PromiseRecordDecl, Loc))
+    return true;
+
+  ExprResult Call =
+      buildPromiseCall(S, Fn.CoroutinePromise, Loc, "return_stopped", {});
+  if (Call.isInvalid())
+    return false;
+  Call = S.ActOnFinishFullExpr(Call.get(), Loc, /*DiscardedValue*/ true);
+  if (Call.isInvalid())
+    return false;
+
+  // Like co_await p.final_suspend(), it runs outside the body's handlers.
+  if (S.canThrow(Call.get()) != CT_Cannot) {
+    S.Diag(Loc, diag::err_coroutine_return_stopped_requires_nothrow);
+    if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit()))
+      if (const Decl *D = CE->getCalleeDecl())
+        S.Diag(D->getEndLoc(), diag::note_coroutine_function_declare_noexcept);
+    return false;
+  }
+
+  this->OnStopped = Call.get();
+  return true;
+}
+
 bool CoroutineStmtBuilder::makeOnException() {
   // Try to form 'p.unhandled_exception();'
   assert(!IsPromiseDependentType &&
@@ -2093,4 +2223,179 @@ ClassTemplateDecl *Sema::lookupCoroutineTraits(SourceLocation KwLoc,
   }
 
   return StdCoroutineTraitsCache;
+}
+
+//===----------------------------------------------------------------------===//
+// Prototype: __builtin_current_coroutine_context()
+//
+// The proposed std::current_coroutine_context() yields promise.context() of
+// the coroutine it is evaluated in. Used as a default argument, it is
+// evaluated at each call site, as __builtin_source_location() is, so a
+// coroutine passes its context to the coroutines it calls without naming it.
+// It is ill-formed outside a coroutine, and in a coroutine whose promise has
+// no context(): a context that cannot be found must not compile.
+//===----------------------------------------------------------------------===//
+
+ExprResult Sema::ActOnCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                           SourceLocation RParenLoc) {
+  return BuildCoroutineContextExpr(BuiltinLoc, RParenLoc, QualType(),
+                                   /*Param=*/nullptr, SourceLocation());
+}
+
+ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                           SourceLocation RParenLoc,
+                                           QualType Ty, ParmVarDecl *Param,
+                                           SourceLocation UseLoc) {
+  const ExpressionEvaluationContextRecord &Rec = currentEvaluationContext();
+
+  // A default argument being defined (parsed, or instantiated): a placeholder
+  // of the parameter's type, rebuilt at every call site.
+  if (auto *P = dyn_cast_if_present<ParmVarDecl>(Rec.ManglingContextDecl);
+      P && !Rec.DelayedDefaultInitializationContext) {
+    QualType T = P->getType().getNonReferenceType().getUnqualifiedType();
+    return new (Context) CoroutineContextExpr(T, BuiltinLoc, RParenLoc, P,
+                                              SourceLocation(),
+                                              /*IsPlaceholder=*/true);
+  }
+
+  // A default argument rebuilt at a call site: the context is the caller's.
+  if (const auto &DI = Rec.DelayedDefaultInitializationContext) {
+    UseLoc = DI->Loc;
+    if (auto *P = dyn_cast_if_present<ParmVarDecl>(DI->Decl))
+      Param = P;
+  }
+  SourceLocation Loc = UseLoc.isValid() ? UseLoc : BuiltinLoc;
+
+  // In an unevaluated operand (decltype, sizeof, requires) nothing is
+  // evaluated, so a default argument needs no enclosing coroutine. A default
+  // argument is rebuilt in an evaluation context of its own: ask the one of the
+  // call.
+  bool Unevaluated = Rec.DelayedDefaultInitializationContext
+                         ? parentEvaluationContext().isUnevaluated()
+                         : isUnevaluatedContext();
+  if (Unevaluated && !Ty.isNull())
+    return new (Context) CoroutineContextExpr(Ty, BuiltinLoc, RParenLoc, Param,
+                                              UseLoc, /*IsPlaceholder=*/false);
+
+  FunctionDecl *FD = getCurFunctionDecl(/*AllowLambda=*/true);
+  sema::FunctionScopeInfo *FSI = getCurFunction();
+  if (!FD || !FSI) {
+    Diag(Loc, diag::err_coroutine_context_outside_coroutine);
+    if (Param)
+      Diag(BuiltinLoc, diag::note_coroutine_context_default_argument)
+          << Param
+          << dyn_cast<NamedDecl>(Decl::castFromDeclContext(
+                 Param->getDeclContext()));
+    return ExprError();
+  }
+
+  // Written in a body: the type is that of promise.context(), known from the
+  // function's signature before it is known to be a coroutine.
+  if (Ty.isNull()) {
+    bool IsThisDependent = false;
+    if (const auto *MD = dyn_cast<CXXMethodDecl>(FD))
+      IsThisDependent = MD->isImplicitObjectMemberFunction() &&
+                        MD->getThisType()->isDependentType();
+    if (FD->getType()->isDependentType() || IsThisDependent) {
+      Ty = Context.DependentTy;
+    } else {
+      QualType PromiseType;
+      {
+        TentativeAnalysisScope Trap(*this);
+        PromiseType = lookupPromiseType(*this, FD, Loc);
+      }
+      if (PromiseType.isNull()) {
+        Diag(Loc, diag::err_coroutine_context_not_coroutine) << FD;
+        Diag(Loc, diag::note_coroutine_context_pass_explicitly);
+        return ExprError();
+      }
+      ExprResult Call;
+      {
+        EnterExpressionEvaluationContext Eval(
+            *this, ExpressionEvaluationContext::Unevaluated);
+        TentativeAnalysisScope Trap(*this);
+        auto *Promise =
+            new (Context) OpaqueValueExpr(Loc, PromiseType, VK_LValue);
+        Call = buildMemberCall(*this, Promise, Loc, "context", {});
+      }
+      if (Call.isInvalid()) {
+        Diag(Loc, diag::err_coroutine_context_no_member) << PromiseType;
+        return ExprError();
+      }
+      Ty = Call.get()->getType().getNonReferenceType().getUnqualifiedType();
+    }
+  }
+
+  auto *E = new (Context) CoroutineContextExpr(
+      Ty, BuiltinLoc, RParenLoc, Param, UseLoc, /*IsPlaceholder=*/false);
+  if (!Unevaluated)
+    FSI->CoroutineContextUses.push_back(E);
+  return E;
+}
+
+void Sema::ResolveCoroutineContextUses(FunctionDecl *FD,
+                                       sema::FunctionScopeInfo *FSI) {
+  SmallVector<CoroutineContextExpr *, 2> Uses;
+  std::swap(Uses, FSI->CoroutineContextUses);
+  if (Uses.empty())
+    return;
+
+  auto NoteDefaultArgument = [&](CoroutineContextExpr *E) {
+    if (ParmVarDecl *P = E->getParam())
+      Diag(E->getBuiltinLoc(), diag::note_coroutine_context_default_argument)
+          << P
+          << dyn_cast<NamedDecl>(
+                 Decl::castFromDeclContext(P->getDeclContext()));
+  };
+
+  if (!FD || !FSI->isCoroutine()) {
+    for (CoroutineContextExpr *E : Uses) {
+      if (FD)
+        Diag(E->getUseLoc(), diag::err_coroutine_context_not_coroutine) << FD;
+      else
+        Diag(E->getUseLoc(), diag::err_coroutine_context_outside_coroutine);
+      Diag(E->getUseLoc(), diag::note_coroutine_context_pass_explicitly);
+      NoteDefaultArgument(E);
+    }
+    return;
+  }
+
+  // In a template, the uses are resolved in each instantiation.
+  VarDecl *Promise = FSI->CoroutinePromise;
+  if (FD->isDependentContext() || !Promise ||
+      Promise->getType()->isDependentType())
+    return;
+
+  CXXRecordDecl *PromiseRD = Promise->getType()->getAsCXXRecordDecl();
+  bool HasContext =
+      PromiseRD && lookupMember(*this, "context", PromiseRD, FD->getLocation());
+
+  for (CoroutineContextExpr *E : Uses) {
+    if (E->getType()->isDependentType())
+      continue;
+    SourceLocation Loc = E->getUseLoc();
+    if (!HasContext) {
+      Diag(Loc, diag::err_coroutine_context_no_member) << Promise->getType();
+      NoteDefaultArgument(E);
+      continue;
+    }
+
+    EnterExpressionEvaluationContext Eval(
+        *this, ExpressionEvaluationContext::PotentiallyEvaluated);
+    ExprResult Res = buildPromiseCall(*this, Promise, Loc, "context", {});
+    if (!Res.isInvalid()) {
+      // Initialize a value of the expression's type (the parameter's type for
+      // a default argument) from promise.context().
+      InitializedEntity Entity = InitializedEntity::InitializeParameter(
+          Context, E->getType(), /*Consumed=*/false);
+      Res = PerformCopyInitialization(Entity, Loc, Res.get());
+    }
+    if (!Res.isInvalid())
+      Res = MaybeCreateExprWithCleanups(Res);
+    if (Res.isInvalid()) {
+      NoteDefaultArgument(E);
+      continue;
+    }
+    E->setResolvedExpr(Res.get());
+  }
 }

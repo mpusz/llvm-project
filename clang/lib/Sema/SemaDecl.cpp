@@ -16973,6 +16973,11 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
       AnalysisWarnings.getPolicyInEffectAt(AnalysisLoc);
   sema::AnalysisBasedWarnings::Policy *ActivePolicy = nullptr;
 
+  // Uses of __builtin_current_coroutine_context(): only now is it known whether
+  // this function is a coroutine.
+  if (!FSI->CoroutineContextUses.empty() && !(FD && FD->hasSkippedBody()))
+    ResolveCoroutineContextUses(FD, FSI);
+
   // If we skip function body, we can't tell if a function is a coroutine.
   if (getLangOpts().Coroutines && FD && !FD->hasSkippedBody()) {
     if (FSI->isCoroutine())

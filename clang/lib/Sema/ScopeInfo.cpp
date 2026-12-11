@@ -48,6 +48,8 @@ void FunctionScopeInfo::Clear() {
   NeedsCoroutineSuspends = true;
   CoroutineSuspends.first = nullptr;
   CoroutineSuspends.second = nullptr;
+  FirstStoppableAwaitLoc = SourceLocation();
+  CoroutineContextUses.clear();
 
   SwitchStack.clear();
   Returns.clear();

@@ -458,8 +458,14 @@ void ASTStmtWriter::VisitCoreturnStmt(CoreturnStmt *S) {
 void ASTStmtWriter::VisitCoroutineSuspendExpr(CoroutineSuspendExpr *E) {
   VisitExpr(E);
   Record.AddSourceLocation(E->getKeywordLoc());
-  for (Stmt *S : E->children())
-    Record.AddStmt(S);
+  // Every slot, the stopped check included even when absent: the reader reads
+  // a fixed count.
+  Record.AddStmt(E->getOperand());
+  Record.AddStmt(E->getCommonExpr());
+  Record.AddStmt(E->getReadyExpr());
+  Record.AddStmt(E->getSuspendExpr());
+  Record.AddStmt(E->getResumeExpr());
+  Record.AddStmt(E->getStoppedExpr());
   Record.AddStmt(E->getOpaqueValue());
 }
 
@@ -491,6 +497,17 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
     break;
   }
   Code = serialization::EXPR_REFLECT;
+}
+
+void ASTStmtWriter::VisitCoroutineContextExpr(CoroutineContextExpr *E) {
+  VisitExpr(E);
+  Record.AddSourceLocation(E->BuiltinLoc);
+  Record.AddSourceLocation(E->RParenLoc);
+  Record.AddSourceLocation(E->UseLoc);
+  Record.AddDeclRef(E->Param);
+  Record.push_back(E->IsPlaceholder);
+  Record.AddStmt(E->Resolved);
+  Code = serialization::EXPR_COROUTINE_CONTEXT;
 }
 
 void ASTStmtWriter::VisitDependentCoawaitExpr(DependentCoawaitExpr *E) {

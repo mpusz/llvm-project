@@ -3378,6 +3378,21 @@ public:
   VarDecl *buildCoroutinePromise(SourceLocation Loc);
   void CheckCompletedCoroutineBody(FunctionDecl *FD, Stmt *&Body);
 
+  /// __builtin_current_coroutine_context() (prototype of the proposed
+  /// std::current_coroutine_context()).
+  ExprResult ActOnCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                       SourceLocation RParenLoc);
+  /// Builds the expression. \p Ty and \p UseLoc are given when an existing
+  /// expression is rebuilt (at a call site, or by template instantiation).
+  ExprResult BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                       SourceLocation RParenLoc, QualType Ty,
+                                       ParmVarDecl *Param,
+                                       SourceLocation UseLoc);
+  /// Resolves the uses of __builtin_current_coroutine_context() in a function
+  /// whose body is complete.
+  void ResolveCoroutineContextUses(FunctionDecl *FD,
+                                   sema::FunctionScopeInfo *FSI);
+
   // As a clang extension, enforces that a non-coroutine function must be marked
   // with [[clang::coro_wrapper]] if it returns a type marked with
   // [[clang::coro_return_type]].

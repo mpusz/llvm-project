@@ -332,6 +332,7 @@ class CoroutineBodyStmt final
     ReturnValue,   ///< Return value for thunk function: p.get_return_object().
     ReturnStmt,    ///< Return statement for the thunk function.
     ReturnStmtOnAllocFailure, ///< Return statement if allocation failed.
+    OnStopped, ///< promise.return_stopped(), run after an awaiter's stop.
     FirstParamMove ///< First offset for move construction of parameter copies.
   };
   unsigned NumParams;
@@ -359,6 +360,7 @@ public:
     Expr *ReturnValue = nullptr;
     Stmt *ReturnStmt = nullptr;
     Stmt *ReturnStmtOnAllocFailure = nullptr;
+    Stmt *OnStopped = nullptr;
     ArrayRef<Stmt *> ParamMoves;
   };
 
@@ -396,6 +398,10 @@ public:
     return getStoredStmts()[SubStmt::FinalSuspend];
   }
 
+  /// promise.return_stopped(), or null if no awaiter in the body may stop.
+  Stmt *getStoppedHandler() const {
+    return getStoredStmts()[SubStmt::OnStopped];
+  }
   Stmt *getExceptionHandler() const {
     return getStoredStmts()[SubStmt::OnException];
   }

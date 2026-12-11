@@ -52,6 +52,9 @@ public:
 
   bool isInvalid() const { return !this->IsValid; }
 
+  /// Build promise.return_stopped() if an awaiter in the body may stop.
+  bool makeOnStopped();
+
 private:
   bool makePromiseStmt();
   bool makeInitialAndFinalSuspend();

@@ -539,6 +539,12 @@ public:
   Value *VisitCoyieldExpr(CoyieldExpr *S) {
     return CGF.EmitCoyieldExpr(*S).getScalarVal();
   }
+  Value *VisitCoroutineContextExpr(CoroutineContextExpr *E) {
+    if (Expr *R = E->getResolvedExpr())
+      return Visit(R);
+    CGF.ErrorUnsupported(E, "unresolved coroutine context");
+    return llvm::PoisonValue::get(ConvertType(E->getType()));
+  }
   Value *VisitUnaryCoawait(const UnaryOperator *E) {
     return Visit(E->getSubExpr());
   }
