@@ -96,7 +96,9 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 8
 ; CHECK-NEXT:    store ptr @a.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
-; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR1]], align 1
+; CHECK-NEXT:    store ptr null, ptr [[INDEX_ADDR1]], align 8
+; CHECK-NEXT:    [[INDEX_ADDR2:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
+; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR2]], align 1
 ; CHECK-NEXT:    call void @llvm.lifetime.start.p0(ptr [[TESTVAL]])
 ; CHECK-NEXT:    ret void
 ;
@@ -111,14 +113,16 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ; CHECK-NEXT:    store ptr @a_optnone.resume, ptr [[VFRAME]], align 8
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 8
 ; CHECK-NEXT:    store ptr @a_optnone.destroy, ptr [[DESTROY_ADDR]], align 8
-; CHECK-NEXT:    br label %[[ALLOCASPILLBB:.*]]
-; CHECK:       [[ALLOCASPILLBB]]:
 ; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    store ptr null, ptr [[TESTVAL_RELOAD_ADDR]], align 8
 ; CHECK-NEXT:    br label %[[POSTSPILL:.*]]
 ; CHECK:       [[POSTSPILL]]:
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br label %[[COROSAVE:.*]]
 ; CHECK:       [[COROSAVE]]:
-; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 20
+; CHECK-NEXT:    br label %[[COROSAVE1:.*]]
+; CHECK:       [[COROSAVE1]]:
+; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 28
 ; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR1]], align 1
 ; CHECK-NEXT:    br label %[[COROSUSPEND:.*]]
 ; CHECK:       [[COROSUSPEND]]:
@@ -130,7 +134,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ; CHECK-NEXT:    br i1 [[COND]], label %[[AWAIT_READY:.*]], label %[[EXIT:.*]]
 ; CHECK:       [[AWAIT_READY]]:
 ; CHECK-NEXT:    [[VAL:%.*]] = load i32, ptr [[REF_TMP7]], align 4
-; CHECK-NEXT:    [[TEST:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR]], align 4
+; CHECK-NEXT:    [[TEST:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR1]], align 4
 ; CHECK-NEXT:    call void @print(i32 [[TEST]])
 ; CHECK-NEXT:    call void @print(i32 [[VAL]])
 ; CHECK-NEXT:    br label %[[EXIT]]
@@ -143,7 +147,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.resume(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_RESUME:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i32, align 4
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
@@ -157,7 +161,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.destroy(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_DESTROY:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i32, align 4
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
@@ -166,7 +170,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.cleanup(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_CLEANUP:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i32, align 4
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
@@ -175,10 +179,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a_optnone.resume(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) #[[ATTR0]] {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) #[[ATTR0]] {
 ; CHECK-NEXT:  [[ENTRY_RESUME:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br label %[[RESUME_ENTRY:.*]]
 ; CHECK:       [[RESUME_ENTRY]]:
 ; CHECK-NEXT:    br label %[[RESUME_0:.*]]
@@ -202,10 +206,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a_optnone.destroy(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) #[[ATTR0]] {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) #[[ATTR0]] {
 ; CHECK-NEXT:  [[ENTRY_DESTROY:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br label %[[RESUME_ENTRY:.*]]
 ; CHECK:       [[RESUME_ENTRY]]:
 ; CHECK-NEXT:    br label %[[RESUME_0:.*]]
@@ -229,10 +233,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a_optnone.cleanup(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) #[[ATTR0]] {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) #[[ATTR0]] {
 ; CHECK-NEXT:  [[ENTRY_CLEANUP:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br label %[[RESUME_ENTRY:.*]]
 ; CHECK:       [[RESUME_ENTRY]]:
 ; CHECK-NEXT:    br label %[[RESUME_0:.*]]

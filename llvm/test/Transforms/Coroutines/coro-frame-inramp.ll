@@ -10,7 +10,7 @@ define void @fn(ptr %result) presplitcoroutine {
 ; CHECK-NEXT:    [[ALLOC:%.*]] = call i1 @llvm.coro.alloc(token [[ID]])
 ; CHECK-NEXT:    br i1 [[ALLOC]], label %[[CORO_ALLOC:.*]], label %[[CORO_INIT:.*]]
 ; CHECK:       [[CORO_ALLOC]]:
-; CHECK-NEXT:    [[MEM:%.*]] = call ptr @malloc(i64 24)
+; CHECK-NEXT:    [[MEM:%.*]] = call ptr @malloc(i64 32)
 ; CHECK-NEXT:    br label %[[CORO_INIT]]
 ; CHECK:       [[CORO_INIT]]:
 ; CHECK-NEXT:    [[TMP0:%.*]] = phi ptr [ [[MEM]], %[[CORO_ALLOC]] ], [ null, %[[ENTRY]] ]
@@ -20,7 +20,9 @@ define void @fn(ptr %result) presplitcoroutine {
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 8
 ; CHECK-NEXT:    store ptr [[TMP2]], ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16
-; CHECK-NEXT:    store i1 false, ptr [[INDEX_ADDR1]], align 1
+; CHECK-NEXT:    store ptr null, ptr [[INDEX_ADDR1]], align 8
+; CHECK-NEXT:    [[INDEX_ADDR2:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 24
+; CHECK-NEXT:    store i1 false, ptr [[INDEX_ADDR2]], align 1
 ; CHECK-NEXT:    call void @use(ptr [[RESULT]])
 ; CHECK-NEXT:    ret void
 ;

@@ -43,11 +43,13 @@ define ptr @f() #2 !dbg !16 {
 ; CHECK-SAME: ) #[[ATTR1:[0-9]+]] !dbg [[DBG6:![0-9]+]]{{.*}} {
 ; CHECK-NEXT:  [[ENTRY:.*:]]
 ; CHECK-NEXT:    [[TMP0:%.*]] = tail call token @llvm.coro.id(i32 0, ptr null, ptr @f, ptr @f.resumers), !dbg [[DBG17:![0-9]+]]
-; CHECK-NEXT:    [[FRAME:%.*]] = tail call ptr @malloc(i64 24), !dbg [[DBG17]]
+; CHECK-NEXT:    [[FRAME:%.*]] = tail call ptr @malloc(i64 32), !dbg [[DBG17]]
 ; CHECK-NEXT:    [[TMP1:%.*]] = tail call noalias nonnull ptr @llvm.coro.begin(token [[TMP0]], ptr [[FRAME]]), !dbg [[DBG17]]
 ; CHECK-NEXT:    store ptr @f.resume, ptr [[TMP1]], align 8, !dbg [[DBG18:![0-9]+]]
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 8, !dbg [[DBG18]]
 ; CHECK-NEXT:    store ptr @f.destroy, ptr [[DESTROY_ADDR]], align 8, !dbg [[DBG18]]
+; CHECK-NEXT:    [[STOPPED_ADDR:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG18]]
+; CHECK-NEXT:    store ptr null, ptr [[STOPPED_ADDR]], align 8, !dbg [[DBG18]]
 ; CHECK-NEXT:    br label %[[ALLOCASPILLBB:.*]], !dbg [[DBG18]]
 ; CHECK:       [[ALLOCASPILLBB]]:
 ; CHECK-NEXT:    br label %[[POSTSPILL:.*]], !dbg [[DBG18]]
@@ -57,7 +59,7 @@ define ptr @f() #2 !dbg !16 {
 ; CHECK-NEXT:    tail call void (...) @bar() #[[ATTR0:[0-9]+]], !dbg [[DBG19:![0-9]+]]
 ; CHECK-NEXT:    br label %[[COROSAVE:.*]], !dbg [[DBG20:![0-9]+]]
 ; CHECK:       [[COROSAVE]]:
-; CHECK-NEXT:    [[INDEX_ADDR4:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG20]]
+; CHECK-NEXT:    [[INDEX_ADDR4:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 24, !dbg [[DBG20]]
 ; CHECK-NEXT:    store i1 false, ptr [[INDEX_ADDR4]], align 1, !dbg [[DBG20]]
 ; CHECK-NEXT:    br label %[[COROSUSPEND:.*]], !dbg [[DBG20]]
 ; CHECK:       [[COROSUSPEND]]:
@@ -73,7 +75,7 @@ define ptr @f() #2 !dbg !16 {
 ; CHECK-NEXT:    tail call void (...) @baz() #[[ATTR0]], !dbg [[DBG22:![0-9]+]]
 ; CHECK-NEXT:    br label %[[COROSAVE1:.*]], !dbg [[DBG23:![0-9]+]]
 ; CHECK:       [[COROSAVE1]]:
-; CHECK-NEXT:    [[INDEX_ADDR5:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG23]]
+; CHECK-NEXT:    [[INDEX_ADDR5:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 24, !dbg [[DBG23]]
 ; CHECK-NEXT:    store i1 true, ptr [[INDEX_ADDR5]], align 1, !dbg [[DBG23]]
 ; CHECK-NEXT:    br label %[[COROSUSPEND2:.*]], !dbg [[DBG23]]
 ; CHECK:       [[COROSUSPEND2]]:
@@ -100,11 +102,13 @@ define ptr @f() #2 !dbg !16 {
 ; LINE-TABLE-SAME: ) #[[ATTR1:[0-9]+]] !dbg [[DBG6:![0-9]+]]{{.*}} {
 ; LINE-TABLE-NEXT:  [[ENTRY:.*:]]
 ; LINE-TABLE-NEXT:    [[TMP0:%.*]] = tail call token @llvm.coro.id(i32 0, ptr null, ptr @f, ptr @f.resumers), !dbg [[DBG17:![0-9]+]]
-; LINE-TABLE-NEXT:    [[FRAME:%.*]] = tail call ptr @malloc(i64 24), !dbg [[DBG17]]
+; LINE-TABLE-NEXT:    [[FRAME:%.*]] = tail call ptr @malloc(i64 32), !dbg [[DBG17]]
 ; LINE-TABLE-NEXT:    [[TMP1:%.*]] = tail call noalias nonnull ptr @llvm.coro.begin(token [[TMP0]], ptr [[FRAME]]), !dbg [[DBG17]]
 ; LINE-TABLE-NEXT:    store ptr @f.resume, ptr [[TMP1]], align 8, !dbg [[DBG18:![0-9]+]]
 ; LINE-TABLE-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 8, !dbg [[DBG18]]
 ; LINE-TABLE-NEXT:    store ptr @f.destroy, ptr [[DESTROY_ADDR]], align 8, !dbg [[DBG18]]
+; LINE-TABLE-NEXT:    [[STOPPED_ADDR:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG18]]
+; LINE-TABLE-NEXT:    store ptr null, ptr [[STOPPED_ADDR]], align 8, !dbg [[DBG18]]
 ; LINE-TABLE-NEXT:    br label %[[ALLOCASPILLBB:.*]], !dbg [[DBG18]]
 ; LINE-TABLE:       [[ALLOCASPILLBB]]:
 ; LINE-TABLE-NEXT:    br label %[[POSTSPILL:.*]], !dbg [[DBG18]]
@@ -114,7 +118,7 @@ define ptr @f() #2 !dbg !16 {
 ; LINE-TABLE-NEXT:    tail call void (...) @bar() #[[ATTR0:[0-9]+]], !dbg [[DBG19:![0-9]+]]
 ; LINE-TABLE-NEXT:    br label %[[COROSAVE:.*]], !dbg [[DBG20:![0-9]+]]
 ; LINE-TABLE:       [[COROSAVE]]:
-; LINE-TABLE-NEXT:    [[INDEX_ADDR4:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG20]]
+; LINE-TABLE-NEXT:    [[INDEX_ADDR4:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 24, !dbg [[DBG20]]
 ; LINE-TABLE-NEXT:    store i1 false, ptr [[INDEX_ADDR4]], align 1, !dbg [[DBG20]]
 ; LINE-TABLE-NEXT:    br label %[[COROSUSPEND:.*]], !dbg [[DBG20]]
 ; LINE-TABLE:       [[COROSUSPEND]]:
@@ -130,7 +134,7 @@ define ptr @f() #2 !dbg !16 {
 ; LINE-TABLE-NEXT:    tail call void (...) @baz() #[[ATTR0]], !dbg [[DBG22:![0-9]+]]
 ; LINE-TABLE-NEXT:    br label %[[COROSAVE1:.*]], !dbg [[DBG23:![0-9]+]]
 ; LINE-TABLE:       [[COROSAVE1]]:
-; LINE-TABLE-NEXT:    [[INDEX_ADDR5:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 16, !dbg [[DBG23]]
+; LINE-TABLE-NEXT:    [[INDEX_ADDR5:%.*]] = getelementptr inbounds i8, ptr [[TMP1]], i64 24, !dbg [[DBG23]]
 ; LINE-TABLE-NEXT:    store i1 true, ptr [[INDEX_ADDR5]], align 1, !dbg [[DBG23]]
 ; LINE-TABLE-NEXT:    br label %[[COROSUSPEND2:.*]], !dbg [[DBG23]]
 ; LINE-TABLE:       [[COROSUSPEND2]]:

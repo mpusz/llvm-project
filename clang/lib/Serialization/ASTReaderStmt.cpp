@@ -505,6 +505,16 @@ void ASTStmtReader::VisitCoyieldExpr(CoyieldExpr *E) {
   E->OpaqueValue = cast_or_null<OpaqueValueExpr>(Record.readSubStmt());
 }
 
+void ASTStmtReader::VisitCoroutineContextExpr(CoroutineContextExpr *E) {
+  VisitExpr(E);
+  E->BuiltinLoc = readSourceLocation();
+  E->RParenLoc = readSourceLocation();
+  E->UseLoc = readSourceLocation();
+  E->Param = readDeclAs<ParmVarDecl>();
+  E->IsPlaceholder = Record.readInt() != 0;
+  E->Resolved = Record.readSubStmt();
+}
+
 void ASTStmtReader::VisitDependentCoawaitExpr(DependentCoawaitExpr *E) {
   VisitExpr(E);
   E->KeywordLoc = readSourceLocation();
@@ -4626,6 +4636,10 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
 
     case EXPR_DEPENDENT_COAWAIT:
       S = new (Context) DependentCoawaitExpr(Empty);
+      break;
+
+    case EXPR_COROUTINE_CONTEXT:
+      S = new (Context) CoroutineContextExpr(Empty);
       break;
 
     case EXPR_CONCEPT_SPECIALIZATION: {

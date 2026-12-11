@@ -89,6 +89,8 @@ static Intrinsic::ID NonOverloadedCoroIntrinsics[] = {
     Intrinsic::coro_promise,
     Intrinsic::coro_resume,
     Intrinsic::coro_save,
+    Intrinsic::coro_set_stopped,
+    Intrinsic::coro_stopped_entry,
     Intrinsic::coro_subfn_addr,
     Intrinsic::coro_suspend,
     Intrinsic::coro_is_in_ramp,

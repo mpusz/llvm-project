@@ -1631,6 +1631,14 @@ public:
     return getSema().BuildCoyieldExpr(CoyieldLoc, Result);
   }
 
+  ExprResult RebuildCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                         SourceLocation RParenLoc, QualType Ty,
+                                         ParmVarDecl *Param,
+                                         SourceLocation UseLoc) {
+    return getSema().BuildCoroutineContextExpr(BuiltinLoc, RParenLoc, Ty,
+                                               Param, UseLoc);
+  }
+
   StmtResult RebuildCoroutineBodyStmt(CoroutineBodyStmt::CtorArgs Args) {
     return getSema().BuildCoroutineBodyStmt(Args);
   }
@@ -9199,6 +9207,13 @@ TreeTransform<Derived>::TransformCoroutineBodyStmt(CoroutineBodyStmt *S) {
         return StmtError();
       Builder.ReturnStmt = Res.get();
     }
+
+    if (auto *StoppedHook = S->getStoppedHook()) {
+      ExprResult Res = getDerived().TransformExpr(StoppedHook);
+      if (Res.isInvalid())
+        return StmtError();
+      Builder.StoppedHook = Res.get();
+    }
   }
 
   return getDerived().RebuildCoroutineBodyStmt(Builder);
@@ -9260,6 +9275,23 @@ TreeTransform<Derived>::TransformDependentCoawaitExpr(DependentCoawaitExpr *E) {
   return getDerived().RebuildDependentCoawaitExpr(
       E->getKeywordLoc(), OperandResult.get(),
       cast<UnresolvedLookupExpr>(LookupResult.get()));
+}
+
+template <typename Derived>
+ExprResult
+TreeTransform<Derived>::TransformCoroutineContextExpr(CoroutineContextExpr *E) {
+  // Always rebuild: the expression is bound to the function it is used in.
+  // A use written in a body recomputes its type from that function's promise;
+  // one from a default argument keeps the parameter's type.
+  QualType Ty;
+  if (E->getParam()) {
+    Ty = getDerived().TransformType(E->getType());
+    if (Ty.isNull())
+      return ExprError();
+  }
+  return getDerived().RebuildCoroutineContextExpr(
+      E->getBuiltinLoc(), E->getRParenLoc(), Ty, E->getParam(),
+      E->isPlaceholder() ? SourceLocation() : E->getUseLoc());
 }
 
 template<typename Derived>

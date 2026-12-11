@@ -75,7 +75,7 @@ entry:
 ; CHECK-NOT: call void @free(
 ; CHECK: ret void
 
-; CHECK-LABEL: @f.noalloc(ptr noundef nonnull align 8 dereferenceable(24) %{{.*}}) addrspace(200)
+; CHECK-LABEL: @f.noalloc(ptr noundef nonnull align 8 dereferenceable(32) %{{.*}}) addrspace(200)
 ; CHECK-NOT: call ptr @malloc
 ; CHECK: call void @print(i32 0)
 ; CHECK-NOT: call void @print(i32 1)

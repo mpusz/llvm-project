@@ -62,9 +62,13 @@ static void lowerSubFn(IRBuilder<> &Builder, CoroSubFnInst *SubFn) {
   Builder.SetInsertPoint(SubFn);
   Value *FramePtr = SubFn->getFrame();
   int Index = SubFn->getIndex();
+  // The header is {resume, destroy, stopped}; the stopped entry is the third.
+  if (Index == CoroSubFnInst::StoppedIndex)
+    Index = 2;
 
-  auto *FrameTy = StructType::get(SubFn->getContext(),
-                                  {Builder.getPtrTy(), Builder.getPtrTy()});
+  auto *FrameTy =
+      StructType::get(SubFn->getContext(),
+                      {Builder.getPtrTy(), Builder.getPtrTy(), Builder.getPtrTy()});
 
   Builder.SetInsertPoint(SubFn);
   auto *Gep = Builder.CreateConstInBoundsGEP2_32(FrameTy, FramePtr, 0, Index);
@@ -133,6 +137,9 @@ bool Lowerer::lower(Function &F) {
       case Intrinsic::coro_subfn_addr:
         lowerSubFn(Builder, cast<CoroSubFnInst>(II));
         break;
+      case Intrinsic::coro_stopped_entry:
+        // Left over in a coroutine that was not split.
+        break;
       case Intrinsic::coro_suspend_retcon:
       case Intrinsic::coro_is_in_ramp:
         if (IsPrivateAndUnprocessed) {
@@ -181,7 +188,7 @@ void Lowerer::lowerCoroNoop(IntrinsicInst *II) {
                                    /*isVarArg=*/false);
     auto *FnPtrTy = Builder.getPtrTy(0);
     StructType *FrameTy =
-        StructType::create({FnPtrTy, FnPtrTy}, "NoopCoro.Frame");
+        StructType::create({FnPtrTy, FnPtrTy, FnPtrTy}, "NoopCoro.Frame");
 
     // Create a Noop function that does nothing.
     Function *NoopFn = Function::createWithDefaultAttr(
@@ -196,8 +203,18 @@ void Lowerer::lowerCoroNoop(IntrinsicInst *II) {
     auto *Entry = BasicBlock::Create(C, "entry", NoopFn);
     ReturnInst::Create(C, Entry);
 
+    // Prototype (variant A): stopping the noop coroutine runs nothing next;
+    // its stopped entry returns the noop frame itself.
+    auto *StoppedFnTy = FunctionType::get(FnPtrTy, FnPtrTy, /*isVarArg=*/false);
+    Function *StoppedFn = Function::createWithDefaultAttr(
+        StoppedFnTy, GlobalValue::LinkageTypes::InternalLinkage,
+        M.getDataLayout().getProgramAddressSpace(), "__NoopCoro_Stopped", &M);
+    setExplicitlyUnknownFunctionEntryCount(*StoppedFn, DEBUG_TYPE);
+    ReturnInst::Create(C, StoppedFn->getArg(0),
+                       BasicBlock::Create(C, "entry", StoppedFn));
+
     // Create a constant struct for the frame.
-    Constant *Values[] = {NoopFn, NoopFn};
+    Constant *Values[] = {NoopFn, NoopFn, StoppedFn};
     Constant *NoopCoroConst = ConstantStruct::get(FrameTy, Values);
     NoopCoro = new GlobalVariable(
         M, NoopCoroConst->getType(), /*isConstant=*/true,
@@ -234,6 +251,10 @@ void NoopCoroElider::visitCallBase(CallBase &CB) {
 
 void NoopCoroElider::visitIntrinsicInst(IntrinsicInst &II) {
   if (auto *SubFn = dyn_cast<CoroSubFnInst>(&II)) {
+    // Prototype (variant A): the stopped entry of the noop coroutine returns
+    // a value; keep the call.
+    if (SubFn->getIndex() == CoroSubFnInst::StoppedIndex)
+      return;
     auto *User = SubFn->getUniqueUndroppableUser();
     assert(User && "Broken module");
     if (!tryEraseCallInvoke(cast<Instruction>(User)))

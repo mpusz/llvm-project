@@ -1431,6 +1431,17 @@ struct SwitchCoroutineSplitter {
                     TargetTransformInfo &TTI) {
     assert(Shape.ABI == coro::ABI::Switch);
 
+    // Prototype (variant A): the function for the third header entry, given
+    // by the frontend through llvm.coro.stopped.entry; null if none was given.
+    Value *StoppedFn =
+        ConstantPointerNull::get(Shape.getSwitchResumePointerType());
+    for (Instruction &I : make_early_inc_range(instructions(F)))
+      if (auto *II = dyn_cast<IntrinsicInst>(&I);
+          II && II->getIntrinsicID() == Intrinsic::coro_stopped_entry) {
+        StoppedFn = II->getArgOperand(0);
+        II->eraseFromParent();
+      }
+
     // Create a resume clone by cloning the body of the original function,
     // setting new entry block and replacing coro.suspend an appropriate value
     // to force resume or cleanup pass for every suspend point.
@@ -1450,7 +1461,7 @@ struct SwitchCoroutineSplitter {
     postSplitCleanup(*CleanupClone);
 
     // Store addresses resume/destroy/cleanup functions in the coroutine frame.
-    updateCoroFrame(Shape, ResumeClone, DestroyClone, CleanupClone);
+    updateCoroFrame(Shape, ResumeClone, DestroyClone, CleanupClone, StoppedFn);
 
     assert(Clones.empty());
     Clones.push_back(ResumeClone);
@@ -1681,7 +1692,8 @@ private:
 
   // Store addresses of Resume/Destroy/Cleanup functions in the coroutine frame.
   static void updateCoroFrame(coro::Shape &Shape, Function *ResumeFn,
-                              Function *DestroyFn, Function *CleanupFn) {
+                              Function *DestroyFn, Function *CleanupFn,
+                              Value *StoppedFn) {
     IRBuilder<> Builder(&*Shape.getInsertPtAfterFramePtr());
 
     // Resume function pointer
@@ -1706,6 +1718,12 @@ private:
         Shape.FramePtr, Shape.SwitchLowering.DestroyOffset, "destroy.addr",
         GEPNoWrapFlags::inBounds());
     Builder.CreateStore(DestroyOrCleanupFn, DestroyAddr);
+
+    // Prototype (variant A): stopped function pointer
+    Value *StoppedAddr = Builder.CreatePtrAddWithUnsignedOffset(
+        Shape.FramePtr, Shape.SwitchLowering.StoppedOffset, "stopped.addr",
+        GEPNoWrapFlags::inBounds());
+    Builder.CreateStore(StoppedFn, StoppedAddr);
   }
 
   // Create a global constant array containing pointers to functions provided

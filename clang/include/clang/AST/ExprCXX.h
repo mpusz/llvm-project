@@ -5441,6 +5441,87 @@ public:
   }
 };
 
+/// Represents __builtin_current_coroutine_context(), the prototype of the
+/// proposed std::current_coroutine_context().
+///
+/// The expression is in one of three states:
+///  - a placeholder in a default argument: its type is the parameter's type,
+///    and it is rebuilt at every call site that uses the default argument, as
+///    __builtin_source_location() is;
+///  - a use in a function body (written there, or rebuilt from a default
+///    argument at a call site), pending until the enclosing function's body is
+///    complete, because only then is it known whether that function is a
+///    coroutine;
+///  - resolved: the resolved expression is the enclosing coroutine's
+///    promise.context(), converted to the expression's type.
+class CoroutineContextExpr final : public Expr {
+  friend class ASTStmtReader;
+  friend class ASTStmtWriter;
+
+  SourceLocation BuiltinLoc, RParenLoc;
+  /// For a use rebuilt from a default argument: the call site.
+  SourceLocation UseLoc;
+  /// The parameter whose default argument contains this expression, if any.
+  ParmVarDecl *Param = nullptr;
+  Stmt *Resolved = nullptr;
+  bool IsPlaceholder = false;
+
+public:
+  CoroutineContextExpr(QualType Ty, SourceLocation BuiltinLoc,
+                       SourceLocation RParenLoc, ParmVarDecl *Param,
+                       SourceLocation UseLoc, bool IsPlaceholder)
+      : Expr(CoroutineContextExprClass, Ty, VK_PRValue, OK_Ordinary),
+        BuiltinLoc(BuiltinLoc), RParenLoc(RParenLoc), UseLoc(UseLoc),
+        Param(Param), IsPlaceholder(IsPlaceholder) {
+    updateDependence();
+  }
+
+  explicit CoroutineContextExpr(EmptyShell Empty)
+      : Expr(CoroutineContextExprClass, Empty) {}
+
+  /// True in a default argument, before it is rebuilt at a call site.
+  bool isPlaceholder() const { return IsPlaceholder; }
+
+  /// The parameter whose default argument this expression comes from.
+  ParmVarDecl *getParam() const { return Param; }
+
+  /// Where the context is taken: the call site for a default argument.
+  SourceLocation getUseLoc() const {
+    return UseLoc.isValid() ? UseLoc : BuiltinLoc;
+  }
+
+  /// promise.context() converted to the type of this expression, once known.
+  Expr *getResolvedExpr() const { return cast_or_null<Expr>(Resolved); }
+  void setResolvedExpr(Expr *E) {
+    Resolved = E;
+    updateDependence();
+  }
+
+  SourceLocation getBuiltinLoc() const { return BuiltinLoc; }
+  SourceLocation getRParenLoc() const { return RParenLoc; }
+  SourceLocation getBeginLoc() const LLVM_READONLY { return BuiltinLoc; }
+  SourceLocation getEndLoc() const LLVM_READONLY { return RParenLoc; }
+
+  child_range children() { return child_range(&Resolved, &Resolved + 1); }
+  const_child_range children() const {
+    return const_child_range(&Resolved, &Resolved + 1);
+  }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == CoroutineContextExprClass;
+  }
+
+private:
+  void updateDependence() {
+    ExprDependence D = getType()->isDependentType()
+                           ? ExprDependence::TypeValueInstantiation
+                           : ExprDependence::None;
+    if (Resolved)
+      D |= cast<Expr>(Resolved)->getDependence();
+    setDependence(D);
+  }
+};
+
 /// Represents a 'co_await' expression.
 class CoawaitExpr : public CoroutineSuspendExpr {
   friend class ASTStmtReader;

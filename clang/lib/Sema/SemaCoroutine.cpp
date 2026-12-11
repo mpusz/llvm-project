@@ -1290,8 +1290,8 @@ bool CoroutineStmtBuilder::buildDependentStatements() {
   assert(!this->IsPromiseDependentType &&
          "coroutine cannot have a dependent promise type");
   this->IsValid = makeOnException() && makeOnFallthrough() &&
-                  makeGroDeclAndReturnStmt() && makeReturnOnAllocFailure() &&
-                  makeNewAndDeleteExpr();
+                  makeStoppedHook() && makeGroDeclAndReturnStmt() &&
+                  makeReturnOnAllocFailure() && makeNewAndDeleteExpr();
   return this->IsValid;
 }
 
@@ -1811,6 +1811,62 @@ bool CoroutineStmtBuilder::makeOnFallthrough() {
   return true;
 }
 
+bool CoroutineStmtBuilder::makeStoppedHook() {
+  // Prototype (variant A, "frame hook"): form
+  // 'std::coroutine_handle<>(p.unhandled_stopped()).address()', the body of the
+  // function that the frame's third entry points to. A type-erased
+  // __builtin_coro_set_stopped(addr) calls it on a suspended coroutine. A
+  // promise without unhandled_stopped() gets an entry that calls
+  // std::terminate().
+  assert(!IsPromiseDependentType &&
+         "cannot make statement while the promise type is dependent");
+  if (!lookupMember(S, "unhandled_stopped", PromiseRecordDecl, Loc))
+    return true;
+
+  ExprResult Call =
+      buildPromiseCall(S, Fn.CoroutinePromise, Loc, "unhandled_stopped", {});
+  if (Call.isInvalid())
+    return false;
+
+  // It is called through a type-erased handle from noexcept code, outside
+  // every handler of the body, like final_suspend().
+  if (S.canThrow(Call.get()) != CT_Cannot) {
+    S.Diag(Loc, diag::err_coroutine_unhandled_stopped_requires_nothrow);
+    if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit()))
+      if (const Decl *D = CE->getCalleeDecl())
+        S.Diag(D->getEndLoc(), diag::note_coroutine_function_declare_noexcept);
+    return false;
+  }
+
+  QualType HandleType = lookupCoroutineHandleType(S, S.Context.VoidTy, Loc);
+  if (HandleType.isNull())
+    return false;
+  InitializedEntity Entity = InitializedEntity::InitializeTemporary(HandleType);
+  if (!S.CanPerformCopyInitialization(Entity, Call.get())) {
+    S.Diag(Loc, diag::err_coroutine_unhandled_stopped_return_type)
+        << Call.get()->getType() << HandleType;
+    return false;
+  }
+  ExprResult Handle = S.PerformCopyInitialization(Entity, Loc, Call.get());
+  if (Handle.isInvalid())
+    return false;
+  Handle = S.CreateMaterializeTemporaryExpr(HandleType, Handle.get(),
+                                            /*BoundToLvalueReference=*/false);
+  ExprResult Address = buildMemberCall(S, Handle.get(), Loc, "address", {});
+  if (Address.isInvalid())
+    return false;
+  Address = S.ActOnFinishFullExpr(Address.get(), Loc, /*DiscardedValue=*/false);
+  if (Address.isInvalid())
+    return false;
+  if (S.canThrow(Address.get()) != CT_Cannot) {
+    S.Diag(Loc, diag::err_coroutine_unhandled_stopped_requires_nothrow);
+    return false;
+  }
+
+  this->StoppedHook = Address.get();
+  return true;
+}
+
 bool CoroutineStmtBuilder::makeOnException() {
   // Try to form 'p.unhandled_exception();'
   assert(!IsPromiseDependentType &&
@@ -2093,4 +2149,187 @@ ClassTemplateDecl *Sema::lookupCoroutineTraits(SourceLocation KwLoc,
   }
 
   return StdCoroutineTraitsCache;
+}
+
+//===----------------------------------------------------------------------===//
+// Prototype: __builtin_current_coroutine_context()
+//
+// The proposed std::current_coroutine_context() yields promise.context() of
+// the coroutine it is evaluated in. Used as a default argument, it is
+// evaluated at each call site, as __builtin_source_location() is, so a
+// coroutine passes its context to the coroutines it calls without naming it.
+// It is ill-formed outside a coroutine, and in a coroutine whose promise has
+// no context(): a context that cannot be found must not compile.
+//===----------------------------------------------------------------------===//
+
+ExprResult Sema::ActOnCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                           SourceLocation RParenLoc) {
+  return BuildCoroutineContextExpr(BuiltinLoc, RParenLoc, QualType(),
+                                   /*Param=*/nullptr, SourceLocation());
+}
+
+ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
+                                           SourceLocation RParenLoc,
+                                           QualType Ty, ParmVarDecl *Param,
+                                           SourceLocation UseLoc) {
+  const ExpressionEvaluationContextRecord &Rec = currentEvaluationContext();
+
+  // A default argument being defined (parsed, or instantiated): a placeholder
+  // of the parameter's type, rebuilt at every call site.
+  if (auto *P = dyn_cast_if_present<ParmVarDecl>(Rec.ManglingContextDecl);
+      P && !Rec.DelayedDefaultInitializationContext) {
+    QualType T = P->getType().getNonReferenceType().getUnqualifiedType();
+    return new (Context) CoroutineContextExpr(T, BuiltinLoc, RParenLoc, P,
+                                              SourceLocation(),
+                                              /*IsPlaceholder=*/true);
+  }
+
+  // A default argument rebuilt at a call site: the context is the caller's.
+  // A default argument reached through another one (the library form,
+  // `ctx_t current_coroutine_context(ctx_t = __builtin_...())` used as a
+  // default argument, as std::source_location::current() is) is diagnosed at
+  // the outermost call, the one the user wrote (CWG2631).
+  if (const auto &DI = Rec.DelayedDefaultInitializationContext) {
+    UseLoc = DI->Loc;
+    if (auto *P = dyn_cast_if_present<ParmVarDecl>(DI->Decl))
+      Param = P;
+    for (const ExpressionEvaluationContextRecord &Outer :
+         llvm::reverse(ExprEvalContexts))
+      if (Outer.DelayedDefaultInitializationContext)
+        UseLoc = Outer.DelayedDefaultInitializationContext->Loc;
+  }
+  SourceLocation Loc = UseLoc.isValid() ? UseLoc : BuiltinLoc;
+
+  // In an unevaluated operand (decltype, sizeof, requires) nothing is
+  // evaluated, so a default argument needs no enclosing coroutine. A default
+  // argument is rebuilt in an evaluation context of its own: ask the one of the
+  // call.
+  bool Unevaluated = Rec.DelayedDefaultInitializationContext
+                         ? parentEvaluationContext().isUnevaluated()
+                         : isUnevaluatedContext();
+  if (Unevaluated && !Ty.isNull())
+    return new (Context) CoroutineContextExpr(Ty, BuiltinLoc, RParenLoc, Param,
+                                              UseLoc, /*IsPlaceholder=*/false);
+
+  FunctionDecl *FD = getCurFunctionDecl(/*AllowLambda=*/true);
+  sema::FunctionScopeInfo *FSI = getCurFunction();
+  if (!FD || !FSI) {
+    Diag(Loc, diag::err_coroutine_context_outside_coroutine);
+    if (Param)
+      Diag(BuiltinLoc, diag::note_coroutine_context_default_argument)
+          << Param
+          << dyn_cast<NamedDecl>(Decl::castFromDeclContext(
+                 Param->getDeclContext()));
+    return ExprError();
+  }
+
+  // Written in a body: the type is that of promise.context(), known from the
+  // function's signature before it is known to be a coroutine.
+  if (Ty.isNull()) {
+    bool IsThisDependent = false;
+    if (const auto *MD = dyn_cast<CXXMethodDecl>(FD))
+      IsThisDependent = MD->isImplicitObjectMemberFunction() &&
+                        MD->getThisType()->isDependentType();
+    if (FD->getType()->isDependentType() || IsThisDependent) {
+      Ty = Context.DependentTy;
+    } else {
+      QualType PromiseType;
+      {
+        TentativeAnalysisScope Trap(*this);
+        PromiseType = lookupPromiseType(*this, FD, Loc);
+      }
+      if (PromiseType.isNull()) {
+        Diag(Loc, diag::err_coroutine_context_not_coroutine) << FD;
+        Diag(Loc, diag::note_coroutine_context_pass_explicitly);
+        return ExprError();
+      }
+      ExprResult Call;
+      {
+        EnterExpressionEvaluationContext Eval(
+            *this, ExpressionEvaluationContext::Unevaluated);
+        TentativeAnalysisScope Trap(*this);
+        auto *Promise =
+            new (Context) OpaqueValueExpr(Loc, PromiseType, VK_LValue);
+        Call = buildMemberCall(*this, Promise, Loc, "context", {});
+      }
+      if (Call.isInvalid()) {
+        Diag(Loc, diag::err_coroutine_context_no_member) << PromiseType;
+        return ExprError();
+      }
+      Ty = Call.get()->getType().getNonReferenceType().getUnqualifiedType();
+    }
+  }
+
+  auto *E = new (Context) CoroutineContextExpr(
+      Ty, BuiltinLoc, RParenLoc, Param, UseLoc, /*IsPlaceholder=*/false);
+  if (!Unevaluated)
+    FSI->CoroutineContextUses.push_back(E);
+  return E;
+}
+
+void Sema::ResolveCoroutineContextUses(FunctionDecl *FD,
+                                       sema::FunctionScopeInfo *FSI) {
+  SmallVector<CoroutineContextExpr *, 2> Uses;
+  std::swap(Uses, FSI->CoroutineContextUses);
+  if (Uses.empty())
+    return;
+
+  auto NoteDefaultArgument = [&](CoroutineContextExpr *E) {
+    if (ParmVarDecl *P = E->getParam())
+      Diag(E->getBuiltinLoc(), diag::note_coroutine_context_default_argument)
+          << P
+          << dyn_cast<NamedDecl>(
+                 Decl::castFromDeclContext(P->getDeclContext()));
+  };
+
+  if (!FD || !FSI->isCoroutine()) {
+    for (CoroutineContextExpr *E : Uses) {
+      if (FD)
+        Diag(E->getUseLoc(), diag::err_coroutine_context_not_coroutine) << FD;
+      else
+        Diag(E->getUseLoc(), diag::err_coroutine_context_outside_coroutine);
+      Diag(E->getUseLoc(), diag::note_coroutine_context_pass_explicitly);
+      NoteDefaultArgument(E);
+    }
+    return;
+  }
+
+  // In a template, the uses are resolved in each instantiation.
+  VarDecl *Promise = FSI->CoroutinePromise;
+  if (FD->isDependentContext() || !Promise ||
+      Promise->getType()->isDependentType())
+    return;
+
+  CXXRecordDecl *PromiseRD = Promise->getType()->getAsCXXRecordDecl();
+  bool HasContext =
+      PromiseRD && lookupMember(*this, "context", PromiseRD, FD->getLocation());
+
+  for (CoroutineContextExpr *E : Uses) {
+    if (E->getType()->isDependentType())
+      continue;
+    SourceLocation Loc = E->getUseLoc();
+    if (!HasContext) {
+      Diag(Loc, diag::err_coroutine_context_no_member) << Promise->getType();
+      NoteDefaultArgument(E);
+      continue;
+    }
+
+    EnterExpressionEvaluationContext Eval(
+        *this, ExpressionEvaluationContext::PotentiallyEvaluated);
+    ExprResult Res = buildPromiseCall(*this, Promise, Loc, "context", {});
+    if (!Res.isInvalid()) {
+      // Initialize a value of the expression's type (the parameter's type for
+      // a default argument) from promise.context().
+      InitializedEntity Entity = InitializedEntity::InitializeParameter(
+          Context, E->getType(), /*Consumed=*/false);
+      Res = PerformCopyInitialization(Entity, Loc, Res.get());
+    }
+    if (!Res.isInvalid())
+      Res = MaybeCreateExprWithCleanups(Res);
+    if (Res.isInvalid()) {
+      NoteDefaultArgument(E);
+      continue;
+    }
+    E->setResolvedExpr(Res.get());
+  }
 }

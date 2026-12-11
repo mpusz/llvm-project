@@ -55,7 +55,7 @@ coro.ret:
 }
 
 ; CHECK-LABEL: @f(
-; CHECK: call ptr @malloc(i32 1024)
+; CHECK: call ptr @malloc(i32 1032)
 
 declare ptr @llvm.coro.free(token, ptr)
 declare i32 @llvm.coro.size.i32()

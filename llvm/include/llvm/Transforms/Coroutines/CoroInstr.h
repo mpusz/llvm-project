@@ -42,6 +42,7 @@ public:
     ResumeIndex,
     DestroyIndex,
     CleanupIndex,
+    StoppedIndex, // Prototype (variant A): the third entry of the header.
     IndexLast,
     IndexFirst = RestartTrigger
   };

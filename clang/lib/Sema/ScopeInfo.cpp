@@ -48,6 +48,7 @@ void FunctionScopeInfo::Clear() {
   NeedsCoroutineSuspends = true;
   CoroutineSuspends.first = nullptr;
   CoroutineSuspends.second = nullptr;
+  CoroutineContextUses.clear();
 
   SwitchStack.clear();
   Returns.clear();

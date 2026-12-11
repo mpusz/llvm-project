@@ -192,6 +192,9 @@ CoroIdElider::CoroIdElider(CoroIdInst *CoroId, FunctionElideInfo &FEI,
           CoroDeads.push_back(II); // coro.destroy implies coro.dead
           DestroyAddr.push_back(II);
           break;
+        case CoroSubFnInst::StoppedIndex:
+          // Prototype (variant A): not devirtualized; read from the frame.
+          break;
         default:
           llvm_unreachable("unexpected coro.subfn.addr constant");
         }

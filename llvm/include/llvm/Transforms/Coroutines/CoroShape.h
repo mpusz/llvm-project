@@ -114,6 +114,7 @@ struct Shape {
     IntegerType *IndexType;
     // ResumeOffset always 0;
     unsigned DestroyOffset;
+    unsigned StoppedOffset; // Prototype (variant A): third header entry.
     unsigned IndexAlign;
     unsigned IndexOffset;
     bool HasFinalSuspend;

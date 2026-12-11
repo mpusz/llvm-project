@@ -5854,6 +5854,13 @@ struct ImmediateCallVisitor : DynamicRecursiveASTVisitor {
     return DynamicRecursiveASTVisitor::VisitStmt(E);
   }
 
+  // Likewise __builtin_current_coroutine_context(): it takes the context of
+  // the coroutine that uses the default argument.
+  bool VisitCoroutineContextExpr(CoroutineContextExpr *E) override {
+    HasImmediateCalls = true;
+    return DynamicRecursiveASTVisitor::VisitStmt(E);
+  }
+
   // A nested lambda might have parameters with immediate invocations
   // in their default arguments, or init-captures that are evaluated in the
   // enclosing context.

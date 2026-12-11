@@ -2060,6 +2060,16 @@ def int_coro_alloca_free : Intrinsic<[], [llvm_token_ty], []>;
 
 def int_coro_resume : Intrinsic<[], [llvm_ptr_ty], [Throws]>;
 def int_coro_destroy : Intrinsic<[], [llvm_ptr_ty], [Throws]>;
+// Prototype (variant A, "frame hook"): call the third entry of the frame
+// header of a suspended coroutine; returns the frame address of the coroutine
+// to run next. The entry is set by llvm.coro.stopped.entry.
+def int_coro_set_stopped : Intrinsic<[llvm_ptr_ty], [llvm_ptr_ty], []>;
+// Prototype (variant A): the function `ptr (ptr frame)` that a coroutine
+// stores in the third entry of its frame header. Used once in a pre-split
+// switch-ABI coroutine; removed by CoroSplit.
+def int_coro_stopped_entry : Intrinsic<[], [llvm_ptr_ty],
+                                       [IntrInaccessibleMemOnly, IntrWillReturn,
+                                        IntrNoCallback, IntrNoFree]>;
 def int_coro_done : Intrinsic<[llvm_i1_ty], [llvm_ptr_ty],
                               [IntrArgMemOnly, ReadOnly<ArgIndex<0>>,
                                NoCapture<ArgIndex<0>>]>;

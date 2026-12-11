@@ -233,5 +233,5 @@ void throwing_fn(bug_spawner& s) {
 // Check that the coroutine frame of bug_spawned_task are allocated from operator new.
 // CHECK: define{{.*}}@_Z11throwing_fnR11bug_spawner
 // CHECK-NOT: alloc
-// CHECK: %[[CALL:.+]] = {{.*}}@_Znwm(i64{{.*}} 24)
+// CHECK: %[[CALL:.+]] = {{.*}}@_Znwm(i64{{.*}} 32)
 // CHECK: store ptr @_Z16bug_spawned_taskii.resume, ptr %[[CALL]]

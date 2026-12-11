@@ -411,6 +411,8 @@ public:
   // Function signature is:
   // <type> __await_suspend_wrapper_<name>(ptr %awaiter, ptr %hdl)
   // where type is one of (void, i1, ptr)
+  llvm::Function *generateCoroStoppedEntry(StringRef CoroName,
+                                           const CoroutineBodyStmt &S);
   llvm::Function *generateAwaitSuspendWrapper(Twine const &CoroName,
                                               Twine const &SuspendPointName,
                                               CoroutineSuspendExpr const &S);

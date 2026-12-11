@@ -69,13 +69,15 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 8
 ; CHECK-NEXT:    store ptr @a.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
-; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR1]], align 1
+; CHECK-NEXT:    store ptr null, ptr [[INDEX_ADDR1]], align 8
+; CHECK-NEXT:    [[INDEX_ADDR2:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
+; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR2]], align 1
 ; CHECK-NEXT:    call void @llvm.lifetime.start.p0(ptr [[TESTVAL]])
 ; CHECK-NEXT:    ret void
 ;
 ;
 ; CHECK-LABEL: define internal void @a.resume(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_RESUME:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i8, align 1
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
@@ -89,7 +91,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.destroy(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_DESTROY:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i8, align 1
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
@@ -98,7 +100,7 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.cleanup(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_CLEANUP:.*:]]
 ; CHECK-NEXT:    [[TESTVAL:%.*]] = alloca i8, align 1
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8

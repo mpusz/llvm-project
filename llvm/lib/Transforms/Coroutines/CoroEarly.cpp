@@ -61,10 +61,11 @@ void Lowerer::lowerCoroPromise(CoroPromiseInst *Intrin) {
   Type *Int8Ty = Builder.getInt8Ty();
 
   auto *SampleStruct =
-      StructType::get(Context, {AnyResumeFnPtrTy, AnyResumeFnPtrTy, Int8Ty});
+      StructType::get(Context, {AnyResumeFnPtrTy, AnyResumeFnPtrTy,
+                                AnyResumeFnPtrTy, Int8Ty});
   const DataLayout &DL = TheModule.getDataLayout();
   int64_t Offset = alignTo(
-      DL.getStructLayout(SampleStruct)->getElementOffset(2), Alignment);
+      DL.getStructLayout(SampleStruct)->getElementOffset(3), Alignment);
   if (Intrin->isFromPromise())
     Offset = -Offset;
 
@@ -178,6 +179,11 @@ bool Lowerer::lowerEarlyIntrinsics(Function &F, FunctionAnalysisManager &FAM) {
         lowerResumeOrDestroy(*CB, CoroSubFnInst::DestroyIndex);
         Changed = true;
         break;
+      case Intrinsic::coro_set_stopped:
+        // An indirect call `ptr (ptr frame)` through the third header entry.
+        lowerResumeOrDestroy(*CB, CoroSubFnInst::StoppedIndex);
+        Changed = true;
+        break;
       case Intrinsic::coro_promise:
         lowerCoroPromise(cast<CoroPromiseInst>(&I));
         Changed = true;
@@ -231,7 +237,8 @@ static bool declaresCoroEarlyIntrinsics(const Module &M) {
           Intrinsic::coro_id_retcon_once, Intrinsic::coro_id_async,
           Intrinsic::coro_destroy, Intrinsic::coro_done, Intrinsic::coro_end,
           Intrinsic::coro_end_async, Intrinsic::coro_free,
-          Intrinsic::coro_promise, Intrinsic::coro_resume});
+          Intrinsic::coro_promise, Intrinsic::coro_resume,
+          Intrinsic::coro_set_stopped});
 }
 
 PreservedAnalyses CoroEarlyPass::run(Module &M, ModuleAnalysisManager &MAM) {

@@ -7,36 +7,36 @@
 target datalayout = "e-m:e-p:64:64-i64:64-f80:128-n8:16:32:64-S128"
 
 ; CHECK-LABEL: @f(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %inc
 
 ; CHECK-LABEL: @f_optnone
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store i32 %inc1
 
 ; CHECK-LABEL: @f_multiple_remat(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %inc
 
 ; CHECK-LABEL: @f_common_def(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %inc
 
 ; CHECK-LABEL: @f_common_def_multi_result(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %inc
 
 ; CHECK-LABEL: @f_unary(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store float %n
 ; CHECK-NOT: store float %neg
 
 ; CHECK-LABEL: @f_unary_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store float %neg
 
 ; CHECK-LABEL: @f.resume(

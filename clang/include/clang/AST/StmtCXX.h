@@ -332,6 +332,7 @@ class CoroutineBodyStmt final
     ReturnValue,   ///< Return value for thunk function: p.get_return_object().
     ReturnStmt,    ///< Return statement for the thunk function.
     ReturnStmtOnAllocFailure, ///< Return statement if allocation failed.
+    StoppedHook, ///< promise.unhandled_stopped().address(), for set_stopped().
     FirstParamMove ///< First offset for move construction of parameter copies.
   };
   unsigned NumParams;
@@ -359,6 +360,7 @@ public:
     Expr *ReturnValue = nullptr;
     Stmt *ReturnStmt = nullptr;
     Stmt *ReturnStmtOnAllocFailure = nullptr;
+    Expr *StoppedHook = nullptr;
     ArrayRef<Stmt *> ParamMoves;
   };
 
@@ -396,6 +398,13 @@ public:
     return getStoredStmts()[SubStmt::FinalSuspend];
   }
 
+  /// Prototype (variant A): promise.unhandled_stopped(), converted to
+  /// std::coroutine_handle<>, then .address(); the body of the frame's third
+  /// entry, called by __builtin_coro_set_stopped(). Null if the promise
+  /// declares no unhandled_stopped().
+  Expr *getStoppedHook() const {
+    return cast_or_null<Expr>(getStoredStmts()[SubStmt::StoppedHook]);
+  }
   Stmt *getExceptionHandler() const {
     return getStoredStmts()[SubStmt::OnException];
   }

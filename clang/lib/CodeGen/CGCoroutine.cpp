@@ -475,6 +475,74 @@ CodeGenFunction::generateAwaitSuspendWrapper(Twine const &CoroName,
   return Fn;
 }
 
+// Prototype (variant A, "frame hook"): the function `void *(void *frame)` in
+// the third entry of the frame header. With promise.unhandled_stopped() it
+// returns std::coroutine_handle<>(promise.unhandled_stopped()).address(), the
+// coroutine to run next. Without it, it calls std::terminate(); that entry is
+// shared by every coroutine of the module.
+llvm::Function *
+CodeGenFunction::generateCoroStoppedEntry(StringRef CoroName,
+                                          const CoroutineBodyStmt &S) {
+  ASTContext &C = getContext();
+  auto *FrameDecl =
+      ImplicitParamDecl::Create(C, C.VoidPtrTy, ImplicitParamKind::Other);
+  FunctionArgList Args{FrameDecl};
+  const CGFunctionInfo &FI =
+      CGM.getTypes().arrangeBuiltinFunctionDeclaration(C.VoidPtrTy, Args);
+  llvm::FunctionType *LTy = CGM.getTypes().GetFunctionType(FI);
+
+  const Expr *Hook = S.getStoppedHook();
+  if (!Hook) {
+    StringRef Name = "__clang_coro_stopped_terminate";
+    if (llvm::Function *F = CGM.getModule().getFunction(Name))
+      return F;
+    llvm::Function *Fn = llvm::Function::Create(
+        LTy, llvm::GlobalValue::LinkOnceODRLinkage, Name, &CGM.getModule());
+    Fn->setVisibility(llvm::GlobalValue::HiddenVisibility);
+    if (CGM.supportsCOMDAT())
+      Fn->setComdat(CGM.getModule().getOrInsertComdat(Name));
+    CGM.SetLLVMFunctionAttributes(GlobalDecl(), FI, Fn, /*IsThunk=*/false);
+    CGM.SetLLVMFunctionAttributesForDefinition(GlobalDecl(), Fn);
+    Fn->setDoesNotThrow();
+    Fn->setDoesNotReturn();
+    llvm::IRBuilder<> B(llvm::BasicBlock::Create(getLLVMContext(), "", Fn));
+    llvm::CallInst *Call = B.CreateCall(CGM.getTerminateFn());
+    Call->setDoesNotReturn();
+    Call->setDoesNotThrow();
+    Call->setCallingConv(CGM.getRuntimeCC());
+    B.CreateUnreachable();
+    return Fn;
+  }
+
+  llvm::Function *Fn =
+      llvm::Function::Create(LTy, llvm::GlobalValue::InternalLinkage,
+                             CoroName + ".stopped", &CGM.getModule());
+  CGM.SetInternalFunctionAttributes(GlobalDecl(), Fn, FI);
+  Fn->addParamAttr(0, llvm::Attribute::AttrKind::NonNull);
+  Fn->addParamAttr(0, llvm::Attribute::AttrKind::NoUndef);
+  Fn->setDoesNotThrow();
+  Fn->setMustProgress();
+
+  StartFunction(GlobalDecl(), C.VoidPtrTy, Fn, FI, Args);
+
+  // The promise is at its fixed offset in the frame.
+  const VarDecl *PromiseDecl = S.getPromiseDecl();
+  CharUnits PromiseAlign = C.getDeclAlign(PromiseDecl);
+  llvm::Value *Frame = Builder.CreateLoad(GetAddrOfLocalVar(FrameDecl));
+  llvm::Value *PromisePtr = Builder.CreateCall(
+      CGM.getIntrinsic(llvm::Intrinsic::coro_promise),
+      {Frame, Builder.getInt32(PromiseAlign.getQuantity()),
+       Builder.getFalse()});
+  setAddrOfLocalVar(PromiseDecl,
+                    Address(PromisePtr, ConvertTypeForMem(PromiseDecl->getType()),
+                            PromiseAlign));
+
+  llvm::Value *Next = EmitScalarExpr(Hook);
+  Builder.CreateStore(Next, ReturnValue);
+  FinishFunction();
+  return Fn;
+}
+
 LValue
 CodeGenFunction::EmitCoawaitLValue(const CoawaitExpr *E) {
   assert(getCoroutineSuspendExprReturnType(getContext(), E)->isReferenceType() &&
@@ -970,6 +1038,11 @@ void CodeGenFunction::EmitCoroutineBody(const CoroutineBodyStmt &S) {
   auto *CoroBegin = Builder.CreateCall(
       CGM.getIntrinsic(llvm::Intrinsic::coro_begin), {CoroId, Phi});
   CurCoro.Data->CoroBegin = CoroBegin;
+  // Prototype (variant A): the third entry of the frame header, called by
+  // __builtin_coro_set_stopped() through a type-erased handle.
+  Builder.CreateCall(CGM.getIntrinsic(llvm::Intrinsic::coro_stopped_entry),
+                     {CodeGenFunction(CGM).generateCoroStoppedEntry(
+                         CurFn->getName(), S)});
   {
     CGDebugInfo *DI = getDebugInfo();
     ParamReferenceReplacerRAII ParamReplacer(LocalDeclMap);

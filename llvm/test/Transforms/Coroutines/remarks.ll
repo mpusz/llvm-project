@@ -4,9 +4,9 @@
 ; RUN: --pass-remarks-missed="coro-split|coro-elide" \
 ; RUN: --pass-remarks-with-hotness 2>&1 | FileCheck %s
 
-; CHECK: Split 'foo' (frame_size=24, align=8) (hotness: 400)
-; CHECK: 'foo' not elided in 'bar' (frame_size=24, align=8) (hotness: 100)
-; CHECK: 'foo' elided in 'baz' (frame_size=24, align=8) (hotness: 200)
+; CHECK: Split 'foo' (frame_size=32, align=8) (hotness: 400)
+; CHECK: 'foo' not elided in 'bar' (frame_size=32, align=8) (hotness: 100)
+; CHECK: 'foo' elided in 'baz' (frame_size=32, align=8) (hotness: 200)
 
 define ptr @foo() presplitcoroutine !prof !0 {
 entry:

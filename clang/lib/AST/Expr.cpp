@@ -3840,6 +3840,14 @@ bool Expr::HasSideEffects(const ASTContext &Ctx,
     // These always have a side-effect.
     return true;
 
+  case CoroutineContextExprClass: {
+    // A call of promise.context() once resolved; until then it may have one.
+    const auto *CCE = cast<CoroutineContextExpr>(this);
+    if (const Expr *R = CCE->getResolvedExpr())
+      return R->HasSideEffects(Ctx, IncludePossibleEffects);
+    return IncludePossibleEffects;
+  }
+
   case StmtExprClass: {
     // StmtExprs have a side-effect if any substatement does.
     SideEffectFinder Finder(Ctx, IncludePossibleEffects);

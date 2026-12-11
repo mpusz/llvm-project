@@ -493,6 +493,17 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
   Code = serialization::EXPR_REFLECT;
 }
 
+void ASTStmtWriter::VisitCoroutineContextExpr(CoroutineContextExpr *E) {
+  VisitExpr(E);
+  Record.AddSourceLocation(E->BuiltinLoc);
+  Record.AddSourceLocation(E->RParenLoc);
+  Record.AddSourceLocation(E->UseLoc);
+  Record.AddDeclRef(E->Param);
+  Record.push_back(E->IsPlaceholder);
+  Record.AddStmt(E->Resolved);
+  Code = serialization::EXPR_COROUTINE_CONTEXT;
+}
+
 void ASTStmtWriter::VisitDependentCoawaitExpr(DependentCoawaitExpr *E) {
   VisitExpr(E);
   Record.AddSourceLocation(E->getKeywordLoc());

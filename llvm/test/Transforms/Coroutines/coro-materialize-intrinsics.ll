@@ -7,66 +7,66 @@
 target datalayout = "e-m:e-p:64:64-i64:64-f80:128-n8:16:32:64-S128"
 
 ; CHECK-LABEL: @f_fabs(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store float %n
 ; CHECK-NOT: store float %abs
 
 ; CHECK-LABEL: @f_fabs_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store float %abs
 
 ; CHECK-LABEL: @f_ctpop(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %pop
 
 ; CHECK-LABEL: @f_ctpop_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store i32 %pop
 
 ; CHECK-LABEL: @f_floor(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store float %n
 ; CHECK-NOT: store float %res
 
 ; CHECK-LABEL: @f_floor_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store float %res
 
 ; CHECK-LABEL: @f_minnum(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store float %n
 ; CHECK-NOT: store float %res
 
 ; CHECK-LABEL: @f_minnum_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store float %res
 
 ; CHECK-LABEL: @f_fptosi_sat(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store float %n
 ; CHECK-NOT: store i32 %res
 
 ; CHECK-LABEL: @f_fptosi_sat_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store i32 %res
 
 ; CHECK-LABEL: @f_sadd_sat(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %res
 
 ; CHECK-LABEL: @f_sadd_sat_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store i32 %res
 
 ; CHECK-LABEL: @f_smax(
-; CHECK: malloc(i32 24)
+; CHECK: malloc(i32 32)
 ; CHECK: store i32 %n
 ; CHECK-NOT: store i32 %res
 
 ; CHECK-LABEL: @f_smax_optnone(
-; CHECK: malloc(i32 32)
+; CHECK: malloc(i32 40)
 ; CHECK: store i32 %res
 
 ; CHECK-LABEL: @f_fabs.resume(

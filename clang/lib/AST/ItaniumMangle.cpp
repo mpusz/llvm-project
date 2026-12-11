@@ -6116,6 +6116,12 @@ recurse:
     mangleExpression(cast<DependentCoawaitExpr>(E)->getOperand());
     break;
 
+  case Expr::CoroutineContextExprClass:
+    // Prototype only: a vendor-extended nullary operator.
+    NotPrimaryExpr();
+    Out << "u35__builtin_current_coroutine_contextE";
+    break;
+
   case Expr::CoyieldExprClass:
     // FIXME: Propose a non-vendor mangling.
     NotPrimaryExpr();

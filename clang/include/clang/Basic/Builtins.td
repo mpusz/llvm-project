@@ -5172,6 +5172,15 @@ def CoroResume : CoroLangBuiltin {
   let Prototype = "void(void*)";
 }
 
+// Prototype (variant A, "frame hook"): the proposed
+// std::coroutine_handle<>::set_stopped(); calls promise.unhandled_stopped() of
+// a suspended coroutine through a type-erased handle and returns the address
+// of the coroutine to run next.
+def CoroSetStopped : CoroLangBuiltin {
+  let Spellings = ["__builtin_coro_set_stopped"];
+  let Prototype = "void*(void*)";
+}
+
 def CoroDestroy : CoroLangBuiltin {
   let Spellings = ["__builtin_coro_destroy"];
   let Prototype = "void(void*)";

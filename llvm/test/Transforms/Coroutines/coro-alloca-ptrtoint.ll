@@ -17,11 +17,13 @@ define ptr @ptrtoint() presplitcoroutine {
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 8
 ; CHECK-NEXT:    store ptr @ptrtoint.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[TMP0:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 16
-; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr align 16 [[TMP0]], ptr align 16 [[BUF]], i64 16, i1 false)
-; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 4
+; CHECK-NEXT:    store ptr null, ptr [[TMP0]], align 8
+; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 32
+; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr align 16 [[TMP3]], ptr align 16 [[BUF]], i64 16, i1 false)
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP3]], i64 4
 ; CHECK-NEXT:    [[TMP2:%.*]] = ptrtoint ptr [[TMP1]] to i64
 ; CHECK-NEXT:    call void @use.int(i64 [[TMP2]])
-; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 32
+; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 24
 ; CHECK-NEXT:    store i1 false, ptr [[INDEX_ADDR1]], align 1
 ; CHECK-NEXT:    ret ptr [[HDL]]
 ;
@@ -36,7 +38,7 @@ entry:
   call void @use.int(i64 %int)
   %sp = call i8 @llvm.coro.suspend(token none, i1 false)
   switch i8 %sp, label %suspend [i8 0, label %resume
-                                 i8 1, label %cleanup]
+  i8 1, label %cleanup]
 resume:
   call void @use.ptr(ptr %buf)
   br label %cleanup
@@ -61,10 +63,12 @@ define ptr @ptrtoaddr() presplitcoroutine {
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 8
 ; CHECK-NEXT:    store ptr @ptrtoaddr.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[TMP0:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 16
-; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 4
+; CHECK-NEXT:    store ptr null, ptr [[TMP0]], align 8
+; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 32
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP3]], i64 4
 ; CHECK-NEXT:    [[TMP2:%.*]] = ptrtoaddr ptr [[TMP1]] to i64
 ; CHECK-NEXT:    call void @use.int(i64 [[TMP2]])
-; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 32
+; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 24
 ; CHECK-NEXT:    store i1 false, ptr [[INDEX_ADDR1]], align 1
 ; CHECK-NEXT:    ret ptr [[HDL]]
 ;
@@ -79,7 +83,7 @@ entry:
   call void @use.int(i64 %addr)
   %sp = call i8 @llvm.coro.suspend(token none, i1 false)
   switch i8 %sp, label %suspend [i8 0, label %resume
-                                 i8 1, label %cleanup]
+  i8 1, label %cleanup]
 resume:
   call void @use.ptr(ptr %buf)
   br label %cleanup

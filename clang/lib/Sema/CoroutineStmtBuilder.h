@@ -53,6 +53,9 @@ public:
   bool isInvalid() const { return !this->IsValid; }
 
 private:
+  /// Prototype (variant A): the body of the frame's "stopped" entry, if the
+  /// promise declares unhandled_stopped().
+  bool makeStoppedHook();
   bool makePromiseStmt();
   bool makeInitialAndFinalSuspend();
   bool makeNewAndDeleteExpr();

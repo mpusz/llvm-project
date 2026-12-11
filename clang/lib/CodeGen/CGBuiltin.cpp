@@ -6690,6 +6690,8 @@ RValue CodeGenFunction::EmitBuiltinExpr(const GlobalDecl GD, unsigned BuiltinID,
   case Builtin::BI__builtin_coro_resume:
     EmitCoroutineIntrinsic(E, Intrinsic::coro_resume);
     return RValue::get(nullptr);
+  case Builtin::BI__builtin_coro_set_stopped:
+    return EmitCoroutineIntrinsic(E, Intrinsic::coro_set_stopped);
   case Builtin::BI__builtin_coro_frame:
     return EmitCoroutineIntrinsic(E, Intrinsic::coro_frame);
   case Builtin::BI__builtin_coro_noop:

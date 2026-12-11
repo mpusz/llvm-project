@@ -53,6 +53,7 @@ class ObjCMessageExpr;
 class ObjCPropertyDecl;
 class ObjCPropertyRefExpr;
 class ParmVarDecl;
+class CoroutineContextExpr;
 class RecordDecl;
 class ReturnStmt;
 class Scope;
@@ -228,6 +229,10 @@ public:
 
   /// The initial and final coroutine suspend points.
   std::pair<Stmt *, Stmt *> CoroutineSuspends;
+
+  /// Uses of __builtin_current_coroutine_context() in this function, resolved
+  /// once its body is complete.
+  SmallVector<CoroutineContextExpr *, 2> CoroutineContextUses;
 
   /// The stack of currently active compound statement scopes in the
   /// function.

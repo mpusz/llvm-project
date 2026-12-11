@@ -80,20 +80,22 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 8
 ; CHECK-NEXT:    store ptr @a.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    store ptr null, ptr [[TESTVAL_RELOAD_ADDR]], align 8
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    [[TESTCOND:%.*]] = call i1 @getcond()
 ; CHECK-NEXT:    br i1 [[TESTCOND]], label %[[COROSAVE:.*]], label %[[AFTER_AWAIT:.*]]
 ; CHECK:       [[COROSAVE]]:
-; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 20
+; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 28
 ; CHECK-NEXT:    store i8 0, ptr [[INDEX_ADDR1]], align 1
 ; CHECK-NEXT:    br i1 false, label %[[AWAIT_READY:.*]], label %[[AFTERCOROEND:.*]]
 ; CHECK:       [[AWAIT_READY]]:
 ; CHECK-NEXT:    [[VAL:%.*]] = load i32, ptr [[REF_TMP7]], align 4
-; CHECK-NEXT:    [[TEST:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR]], align 4
+; CHECK-NEXT:    [[TEST:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR1]], align 4
 ; CHECK-NEXT:    call void @print(i32 [[TEST]])
 ; CHECK-NEXT:    call void @print(i32 [[VAL]])
 ; CHECK-NEXT:    br label %[[AFTER_AWAIT]]
 ; CHECK:       [[AFTER_AWAIT]]:
-; CHECK-NEXT:    [[TEST1:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR]], align 4
+; CHECK-NEXT:    [[TEST1:%.*]] = load i32, ptr [[TESTVAL_RELOAD_ADDR1]], align 4
 ; CHECK-NEXT:    call void @print(i32 [[TEST1]])
 ; CHECK-NEXT:    br label %[[AFTERCOROEND]]
 ; CHECK:       [[AFTERCOROEND]]:
@@ -101,10 +103,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.resume(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_RESUME:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br i1 true, label %[[AWAIT_READY:.*]], label %[[COROEND:.*]]
 ; CHECK:       [[AWAIT_READY]]:
 ; CHECK-NEXT:    [[VAL:%.*]] = load i32, ptr [[REF_TMP7]], align 4
@@ -119,10 +121,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.destroy(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_DESTROY:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br i1 false, label %[[AWAIT_READY:.*]], label %[[COROEND:.*]]
 ; CHECK:       [[AWAIT_READY]]:
 ; CHECK-NEXT:    [[VAL:%.*]] = load i32, ptr [[REF_TMP7]], align 4
@@ -137,10 +139,10 @@ declare void @llvm.lifetime.end.p0(ptr nocapture) #4
 ;
 ;
 ; CHECK-LABEL: define internal void @a.cleanup(
-; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(24) [[VFRAME:%.*]]) {
+; CHECK-SAME: ptr noundef nonnull align 8 dereferenceable(32) [[VFRAME:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY_CLEANUP:.*:]]
 ; CHECK-NEXT:    [[REF_TMP7:%.*]] = alloca %"struct.lean_future<int>::Awaiter", align 8
-; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 16
+; CHECK-NEXT:    [[TESTVAL_RELOAD_ADDR:%.*]] = getelementptr inbounds i8, ptr [[VFRAME]], i64 24
 ; CHECK-NEXT:    br i1 false, label %[[AWAIT_READY:.*]], label %[[COROEND:.*]]
 ; CHECK:       [[AWAIT_READY]]:
 ; CHECK-NEXT:    [[VAL:%.*]] = load i32, ptr [[REF_TMP7]], align 4

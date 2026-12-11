@@ -24,13 +24,15 @@ define ptr @foo(ptr %alloc, ptr %src, i8 %tag) presplitcoroutine {
 ; CHECK-NEXT:    [[DESTROY_ADDR:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 8
 ; CHECK-NEXT:    store ptr @foo.destroy, ptr [[DESTROY_ADDR]], align 8
 ; CHECK-NEXT:    [[TMP0:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 16
-; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 16
-; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 48
-; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 80
-; CHECK-NEXT:    [[TMP4:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 112
-; CHECK-NEXT:    [[TMP5:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 144
-; CHECK-NEXT:    [[TMP6:%.*]] = getelementptr inbounds i8, ptr [[TMP0]], i64 176
-; CHECK-NEXT:    call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(264) [[TMP0]], i8 -86, i64 200, i1 false)
+; CHECK-NEXT:    store ptr null, ptr [[TMP0]], align 8
+; CHECK-NEXT:    [[TMP7:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 24
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 16
+; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 48
+; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 80
+; CHECK-NEXT:    [[TMP4:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 112
+; CHECK-NEXT:    [[TMP5:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 144
+; CHECK-NEXT:    [[TMP6:%.*]] = getelementptr inbounds i8, ptr [[TMP7]], i64 176
+; CHECK-NEXT:    call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(264) [[TMP7]], i8 -86, i64 200, i1 false)
 ; CHECK-NEXT:    switch i8 [[TAG]], label %[[COROSAVE:.*]] [
 ; CHECK-NEXT:      i8 1, label %[[BB1:.*]]
 ; CHECK-NEXT:      i8 2, label %[[BB2:.*]]
@@ -62,7 +64,7 @@ define ptr @foo(ptr %alloc, ptr %src, i8 %tag) presplitcoroutine {
 ; CHECK-NEXT:    call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(24) [[PHI]], i8 0, i64 24, i1 false)
 ; CHECK-NEXT:    br label %[[COROSAVE]]
 ; CHECK:       [[COROSAVE]]:
-; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 280
+; CHECK-NEXT:    [[INDEX_ADDR1:%.*]] = getelementptr inbounds i8, ptr [[HDL]], i64 288
 ; CHECK-NEXT:    store i32 0, ptr [[INDEX_ADDR1]], align 4
 ; CHECK-NEXT:    ret ptr [[HDL]]
 ;
@@ -78,12 +80,12 @@ entry:
   %hdl = call noalias nonnull ptr @llvm.coro.begin(token %id, ptr %alloc)
   call void @llvm.memset.p0.i64(ptr noundef nonnull align 8 dereferenceable(264) %buf, i8 -86, i64 200, i1 false)
   switch i8 %tag, label %sw.epilog [
-    i8 1, label %bb1
-    i8 2, label %bb2
-    i8 3, label %bb3
-    i8 4, label %bb4
-    i8 5, label %bb5
-    i8 0, label %bb0
+  i8 1, label %bb1
+  i8 2, label %bb2
+  i8 3, label %bb3
+  i8 4, label %bb4
+  i8 5, label %bb5
+  i8 0, label %bb0
   ]
 
 bb1:
@@ -118,8 +120,8 @@ join:
 sw.epilog:
   %sp = call i8 @llvm.coro.suspend(token none, i1 false)
   switch i8 %sp, label %suspend [
-    i8 0, label %resume
-    i8 1, label %cleanup
+  i8 0, label %resume
+  i8 1, label %cleanup
   ]
 
 resume:

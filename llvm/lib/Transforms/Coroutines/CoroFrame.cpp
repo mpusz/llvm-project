@@ -723,6 +723,8 @@ static void buildFrameDebugInfo(Function &F, coro::Shape &Shape,
     addElement("__resume_fn", PtrSize, PtrAlign, 0, DIPtr);
     addElement("__destroy_fn", PtrSize, PtrAlign,
                Shape.SwitchLowering.DestroyOffset, DIPtr);
+    addElement("__stopped_fn", PtrSize, PtrAlign,
+               Shape.SwitchLowering.StoppedOffset, DIPtr);
     uint64_t IndexSize =
         Layout.getTypeSizeInBits(Shape.getIndexType()).getFixedValue();
     addElement("__coro_index", IndexSize, Shape.SwitchLowering.IndexAlign * 8,
@@ -857,8 +859,10 @@ static void buildFrameLayout(Function &F, const DominatorTree &DT,
   if (Shape.ABI == coro::ABI::Switch) {
     auto *FnPtrTy = Shape.getSwitchResumePointerType();
 
-    // Add header fields for the resume and destroy functions.
+    // Add header fields for the resume and destroy functions, and (prototype,
+    // variant A) the stopped entry, called through a type-erased handle.
     // We can rely on these being perfectly packed.
+    (void)B.addField(FnPtrTy, MaybeAlign(), /*header*/ true);
     (void)B.addField(FnPtrTy, MaybeAlign(), /*header*/ true);
     (void)B.addField(FnPtrTy, MaybeAlign(), /*header*/ true);
 
@@ -923,6 +927,7 @@ static void buildFrameLayout(Function &F, const DominatorTree &DT,
     // Resume and Destroy function pointers are in the frame header.
     const DataLayout &DL = F.getDataLayout();
     Shape.SwitchLowering.DestroyOffset = DL.getPointerSize();
+    Shape.SwitchLowering.StoppedOffset = 2 * DL.getPointerSize();
 
     auto IndexField = B.getLayoutField(*SwitchIndexFieldId);
     Shape.SwitchLowering.IndexType = SwitchIndexType;
