@@ -5,8 +5,9 @@ an experiment, not a proposal for upstream Clang. The tests are
 `clang/test/SemaCXX/coroutine-context.cpp`,
 `clang/test/SemaCXX/coroutine-await-stopped.cpp` and
 `clang/test/CodeGenCoroutines/coro-await-stopped.cpp`. The library side, with
-the examples and benchmarks that use it, is in mp-coro
-(`mp-coro/experimental/lang_task.h`).
+the examples and benchmarks that use it, is `mp_coro::task` in mp-coro, branch
+`feature/coroutine-context` (`mp-coro/task.h`, `mp-coro/stop.h`,
+`mp-coro/frame_context.h`).
 
 ## 1. `__builtin_current_coroutine_context()`
 
@@ -68,13 +69,14 @@ struct awaiter {
   is not emitted, and the promise needs no `return_stopped()`.
 - **Ill-formed:**
   - an awaiter that may stop, in a coroutine whose promise does not declare
-    `return_stopped()`. This was decided: a legacy coroutine adapts through a
-    library adaptor such as `stopped_as_exception`;
+    `return_stopped()`. This was decided: such a coroutine awaits through a
+    library adaptor that handles the stop, such as `stopped_as_optional`, whose
+    awaiter does not declare `await_stopped()`;
   - an `await_stopped()` result that is not contextually convertible to `bool`;
   - a `promise.return_stopped()` that is potentially throwing. It runs outside
     every handler of the body, just like `final_suspend()`.
-- **Not done yet:** handler blocks (`stopped { }`). The library adaptors
-  (`stopped_as_optional`, `stopped_as_exception`) cover that need.
+- **Not done yet:** handler blocks (`stopped { }`). The library adaptor
+  `stopped_as_optional` covers that need for one await at a time.
 
 ## 3. Wording questions this prototype raised
 
