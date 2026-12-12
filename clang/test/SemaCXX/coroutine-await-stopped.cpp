@@ -1,10 +1,11 @@
 // Prototype: an awaiter may report "stopped" through 'bool await_stopped()'.
-// It is asked at every suspend point except the final one; on true the
+// It is asked at every explicit co_await and co_yield; on true the
 // coroutine leaves every scope (no handler sees it), then
 // promise.return_stopped() runs, then the final suspend point. An awaiter that
 // may stop requires the promise to declare return_stopped(); one that cannot
 // (no await_stopped(), or a static constexpr one returning false) requires
-// nothing.
+// nothing. The awaiters of initial_suspend() and final_suspend() must not be
+// able to stop.
 
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++20 -fsyntax-only -fcxx-exceptions -fexceptions -verify %s
 
@@ -101,17 +102,24 @@ task<true, false> throwing_return_stopped() { // expected-error {{the expression
 // A promise whose return_stopped() may throw is fine while nothing may stop.
 task<true, false> throwing_unused() { co_await never_stops{}; }
 
-// The initial suspend point is asked too: a coroutine may be stopped before
-// its body runs.
-task<true, true, may_stop> initial_ok() { co_return; }
-task<false, true, may_stop> initial_bad() { // expected-error {{awaiter type 'may_stop' may report a stop}}
-                                            // expected-note@-1 {{call to 'initial_suspend' implicitly required by the initial suspend point}}
-                                            // expected-note@#may_stop {{'await_stopped()' declared here}}
-  co_return;                                // expected-note {{function is a coroutine due to use of 'co_return' here}}
+// Neither implicit suspend point may stop, whether the promise declares
+// return_stopped() or not.
+task<true, true, never_stops, never_stops> suspend_points_ok() { co_return; }
+task<true, true, may_stop> initial_bad() { // expected-error {{awaiter type 'may_stop' of the initial suspend point may report a stop through 'await_stopped()'}}
+                                           // expected-note@-1 {{call to 'initial_suspend' implicitly required by the initial suspend point}}
+                                           // expected-note@#may_stop {{'await_stopped()' declared here}}
+  co_return;                               // expected-note {{function is a coroutine due to use of 'co_return' here}}
 }
-
-// The final suspend point is never asked.
-task<false, true, std::suspend_always, may_stop> final_ignored() { co_return; }
+task<true, true, std::suspend_always, may_stop> final_bad() { // expected-error {{awaiter type 'may_stop' of the final suspend point may report a stop through 'await_stopped()'}}
+                                                              // expected-note@-1 {{call to 'final_suspend' implicitly required by the final suspend point}}
+                                                              // expected-note@#may_stop {{'await_stopped()' declared here}}
+  co_return;                                                  // expected-note {{function is a coroutine due to use of 'co_return' here}}
+}
+task<false, true, always_stops> initial_always() { // expected-error {{awaiter type 'always_stops' of the initial suspend point may report a stop}}
+                                                   // expected-note@-1 {{call to 'initial_suspend' implicitly required by the initial suspend point}}
+                                                   // expected-note@#always {{'await_stopped()' declared here}}
+  co_return;                                       // expected-note {{function is a coroutine due to use of 'co_return' here}}
+}
 
 // Templates: checked in each instantiation.
 template <typename A> legacy tmpl() { co_await A{}; } // expected-error {{awaiter type 'may_stop' may report a stop}}

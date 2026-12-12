@@ -66,17 +66,18 @@ struct awaiter {
 ```
 
 - **When it is asked:** on every path that would call `await_resume()`, after
-  `await_ready()` returns true or after the coroutine is resumed. This includes
-  the `initial_suspend()` awaiter, but not the `final_suspend()` one.
-- **On true:** the coroutine leaves every scope, as when it is destroyed while
-  suspended:
+  `await_ready()` returns true or after the coroutine is resumed, at every
+  `co_await` and `co_yield` written in the body.
+- **On true:** `promise.return_stopped()` runs instead of `return_value()` or
+  `return_void()`, and at the same moment: before any scope is left, as
+  `co_return;` calls `return_void()`. Then the coroutine leaves every scope:
   - destructors run;
   - no `catch` sees it, `catch (...)` included;
   - `unhandled_exception()` is not called.
 
-  Then `promise.return_stopped()` runs, then the final suspend point. Codegen is
-  a branch through cleanups to one `coro.stopped` block before `coro.final`.
-  There is no ABI change: no frame field and no new `coroutine_handle` member.
+  Then the final suspend point. Codegen is the call at the suspend point and a
+  branch through cleanups to `coro.final`, as for `co_return`. There is no ABI
+  change: no frame field and no new `coroutine_handle` member.
 - **An awaiter that cannot stop:** it either has no `await_stopped`, or has a
   `static constexpr` `await_stopped()` that evaluates to `false`. Then the check
   is not emitted, and the promise needs no `return_stopped()`.
@@ -85,6 +86,10 @@ struct awaiter {
     `return_stopped()`. This was decided: such a coroutine awaits through a
     library adaptor that handles the stop, such as `stopped_as_optional`, whose
     awaiter does not declare `await_stopped()`;
+  - an awaiter of `initial_suspend()` or `final_suspend()` that may stop. At
+    the final suspend point the coroutine is already complete. At the initial
+    one a stop would skip the body: a cancellation point that the author of the
+    coroutine did not write, added to every coroutine of the task type;
   - an `await_stopped()` result that is not contextually convertible to `bool`;
   - a `promise.return_stopped()` that is potentially throwing. It runs outside
     every handler of the body, just like `final_suspend()`.
@@ -135,13 +140,15 @@ struct awaiter {
    as for `return_void`. A constrained `return_stopped()` whose constraint is
    not satisfied still counts as declared, and the call then fails. Keep
    lookup, or use "the call is well-formed"?
-9. **`initial_suspend`.** The prototype honors `await_stopped()` there: the
-   body is skipped, the parameter copies are destroyed, then
-   `return_stopped()` runs, then `final_suspend()`. The ideas document left
-   this open.
-10. **`final_suspend`.** It is never asked, because the coroutine is already
-    complete. The prototype recognizes it by the callee name `final_suspend`
-    of the implicit `co_await`. The wording simply excludes it.
+9. **`initial_suspend` and `final_suspend`.** Decided: an awaiter of either
+   that may stop makes the coroutine ill-formed. The prototype recognizes them
+   by the callee name of the implicit `co_await`. The wording can attach the
+   rule to the two implicit `co_await` expressions in [dcl.fct.def.coroutine].
+10. **When `return_stopped()` runs.** Decided: where the awaiter stopped,
+    before any scope is left, as `co_return;` runs `return_void()`. Can the
+    wording then say that a stop behaves as `{ p.return_stopped(); goto
+    final-suspend; }` at the suspend point, reusing [stmt.return.coroutine],
+    with the difference that no handler of the body is entered?
 11. **`co_yield`.** It is asked like `co_await`: a generator whose consumer
     stops can end with `return_stopped()`. Is that intended?
 12. **A destructor that throws on the stop path.** The stop is a jump through
@@ -149,11 +156,11 @@ struct awaiter {
     itself. But in the prototype a destructor that throws on that path behaves
     as one that throws during a `break`: a `catch` that encloses the destroyed
     object catches it, the coroutine goes on from that handler, and the stop is
-    lost (the coroutine may end with `return_void()`). This is a hole in the
-    prototype, not a design choice. Should the
-    wording say this, or say that the exception calls `std::terminate`, as an
-    exception from a destructor during the destruction of a suspended
-    coroutine does?
+    lost: the coroutine may later call `return_void()` or `return_value()` after
+    `return_stopped()`, as after a `co_return` whose destructor throws. This is
+    a hole in the prototype, not a design choice. Should the wording say this,
+    or say that the exception calls `std::terminate`, as an exception from a
+    destructor during the destruction of a suspended coroutine does?
 13. **`return_stopped()` must be non-throwing.** This mirrors
     [dcl.fct.def.coroutine]/15 for `final_suspend`. Should it be stated in the
     same paragraph?

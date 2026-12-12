@@ -13305,6 +13305,9 @@ def note_coroutine_function_declare_noexcept : Note<
 def err_coroutine_await_stopped_without_return_stopped : Error<
   "awaiter type %0 may report a stop through 'await_stopped()', but the "
   "promise type %1 does not declare the member 'return_stopped()'">;
+def err_coroutine_suspend_point_may_stop : Error<
+  "awaiter type %0 of the %select{initial|final}1 suspend point may report a "
+  "stop through 'await_stopped()'">;
 def note_await_stopped_declared_here : Note<
   "'await_stopped()' declared here; a 'static constexpr' 'await_stopped()' "
   "returning false declares that the awaiter never stops">;

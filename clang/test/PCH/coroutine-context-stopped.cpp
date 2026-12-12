@@ -58,7 +58,7 @@ void use() { in_header(); }
 
 // CHECK-LABEL: define linkonce_odr void @_Z9in_headerv(
 // CHECK:         call {{.*}} i1 @_ZN8may_stop13await_stoppedEv(
-// CHECK:       coro.stopped:
+// CHECK:       {{await[0-9]*}}.stopped:
 // CHECK-NEXT:    call void @_ZN4task12promise_type14return_stoppedEv(
 // CHECK:         call {{.*}}@_ZNK4task12promise_type7contextEv(
 

@@ -382,11 +382,20 @@ static std::optional<bool> evaluateStaticAwaitStopped(Sema &S, Expr *Call,
 
 /// True if \p Operand is the call promise.final_suspend() of an implicit
 /// final suspend point.
-static bool isFinalSuspendOperand(const Expr *Operand) {
+/// Which implicit suspend point an implicit 'co_await' operand is: the call of
+/// initial_suspend() or final_suspend().
+enum class ImplicitSuspend { None, Initial, Final };
+
+static ImplicitSuspend getImplicitSuspend(const Expr *Operand) {
   if (const auto *CE = dyn_cast<CallExpr>(Operand->IgnoreImplicit()))
-    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(CE->getCalleeDecl()))
-      return FD->getIdentifier() && FD->getName() == "final_suspend";
-  return false;
+    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(CE->getCalleeDecl());
+        FD && FD->getIdentifier()) {
+      if (FD->getName() == "initial_suspend")
+        return ImplicitSuspend::Initial;
+      if (FD->getName() == "final_suspend")
+        return ImplicitSuspend::Final;
+    }
+  return ImplicitSuspend::None;
 }
 
 /// Build calls to await_ready, await_suspend, and await_resume for a co_await
@@ -403,7 +412,8 @@ static bool isFinalSuspendOperand(const Expr *Operand) {
 /// expression.
 static ReadySuspendResumeResult buildCoawaitCalls(Sema &S, VarDecl *CoroPromise,
                                                   SourceLocation Loc, Expr *E,
-                                                  bool IsFinalSuspend = false) {
+                                                  ImplicitSuspend Suspend =
+                                                      ImplicitSuspend::None) {
   OpaqueValueExpr *Operand = new (S.Context)
       OpaqueValueExpr(Loc, E->getType(), VK_LValue, E->getObjectKind(), E);
 
@@ -488,11 +498,11 @@ static ReadySuspendResumeResult buildCoawaitCalls(Sema &S, VarDecl *CoroPromise,
 
   // Prototype: an awaiter may declare 'bool await_stopped()'. It is asked
   // after the coroutine is resumed (or did not suspend) and before
-  // await_resume(), at every suspend point except the final one. On true the
-  // coroutine leaves every scope, then promise.return_stopped() runs, then the
-  // final suspend point.
+  // await_resume(). On true the coroutine leaves every scope, then
+  // promise.return_stopped() runs, then the final suspend point. The awaiters
+  // of initial_suspend() and final_suspend() must not be able to stop.
   CXXRecordDecl *AwaiterRD = E->getType()->getAsCXXRecordDecl();
-  if (!IsFinalSuspend && AwaiterRD && AwaiterRD->hasDefinition() &&
+  if (AwaiterRD && AwaiterRD->hasDefinition() &&
       lookupMember(S, "await_stopped", AwaiterRD, Loc)) {
     ExprResult StoppedCall =
         buildMemberCall(S, Operand, Loc, "await_stopped", {});
@@ -510,6 +520,15 @@ static ReadySuspendResumeResult buildCoawaitCalls(Sema &S, VarDecl *CoroPromise,
                      evaluateStaticAwaitStopped(S, StoppedCall.get(), Loc);
                  Constant && !*Constant) {
         // Statically never stops: no check, nothing required of the promise.
+      } else if (Suspend != ImplicitSuspend::None) {
+        // At the final suspend point the coroutine is already complete; at the
+        // initial one a stop would be a cancellation point nobody wrote.
+        S.Diag(Loc, diag::err_coroutine_suspend_point_may_stop)
+            << E->getType() << (Suspend == ImplicitSuspend::Final);
+        if (CE && CE->getDirectCallee())
+          S.Diag(CE->getDirectCallee()->getLocation(),
+                 diag::note_await_stopped_declared_here);
+        Calls.IsInvalid = true;
       } else {
         QualType PromiseType = CoroPromise->getType();
         CXXRecordDecl *PromiseRD = PromiseType->getAsCXXRecordDecl();
@@ -1054,7 +1073,7 @@ ExprResult Sema::BuildResolvedCoawaitExpr(SourceLocation Loc, Expr *Operand,
   // Build the await_ready, await_suspend, await_resume calls.
   ReadySuspendResumeResult RSS = buildCoawaitCalls(
       *this, Coroutine->CoroutinePromise, CallLoc, Awaiter,
-      /*IsFinalSuspend=*/IsImplicit && isFinalSuspendOperand(Operand));
+      IsImplicit ? getImplicitSuspend(Operand) : ImplicitSuspend::None);
   if (RSS.IsInvalid)
     return ExprError();
 
@@ -1910,8 +1929,8 @@ bool CoroutineStmtBuilder::makeOnFallthrough() {
 }
 
 bool CoroutineStmtBuilder::makeOnStopped() {
-  // Form 'p.return_stopped();', run after an awaiter reported a stop and every
-  // scope of the body was left, just before the final suspend point.
+  // Form 'p.return_stopped();', run where an awaiter reported a stop, before
+  // the scopes of the body are left: as 'co_return;' runs 'p.return_void();'.
   assert(!IsPromiseDependentType &&
          "cannot make statement while the promise type is dependent");
   if (Fn.FirstStoppableAwaitLoc.isInvalid())

@@ -332,7 +332,7 @@ class CoroutineBodyStmt final
     ReturnValue,   ///< Return value for thunk function: p.get_return_object().
     ReturnStmt,    ///< Return statement for the thunk function.
     ReturnStmtOnAllocFailure, ///< Return statement if allocation failed.
-    OnStopped, ///< promise.return_stopped(), run after an awaiter's stop.
+    OnStopped, ///< promise.return_stopped(), run where an awaiter stopped.
     FirstParamMove ///< First offset for move construction of parameter copies.
   };
   unsigned NumParams;
