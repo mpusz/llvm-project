@@ -15,12 +15,15 @@
 
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/LangOptions.h"
+#include <optional>
+#include <string>
 
 namespace clang {
 
 class DeclContext;
 class LangOptions;
 class Stmt;
+class Type;
 
 class PrinterHelper {
 public:
@@ -47,6 +50,13 @@ public:
   /// The printing stops at the first isScopeVisible() == true, so there will
   /// be no calls with outer scopes.
   virtual bool isScopeVisible(const DeclContext *DC) const { return false; }
+
+  /// Experimental diagnostic annotations: the spelling that replaces the
+  /// class type T, and a value of it, in a diagnostic, as a
+  /// std::meta::display_as annotation gives it, or nothing.
+  virtual std::optional<std::string> displayAs(const Type *T) const {
+    return std::nullopt;
+  }
 };
 
 /// Describes how types, statements, expressions, and declarations should be

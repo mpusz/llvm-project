@@ -41,6 +41,21 @@ namespace clang {
 
   std::string FormatUTFCodeUnitAsCodepoint(unsigned Value, QualType T);
 
+  /// Experimental diagnostic annotations: while alive, the printing policy of
+  /// Context carries Context.DiagnosticPrintingCallbacks, so that what is
+  /// printed for a diagnostic spells classes as their std::meta::display_as
+  /// annotations give them.  Nothing else sees those spellings.
+  class DiagnosticPrintingScope {
+    ASTContext &Context;
+    bool Active = false;
+
+  public:
+    explicit DiagnosticPrintingScope(ASTContext &Context);
+    ~DiagnosticPrintingScope();
+    DiagnosticPrintingScope(const DiagnosticPrintingScope &) = delete;
+    DiagnosticPrintingScope &operator=(const DiagnosticPrintingScope &) = delete;
+  };
+
 }  // end namespace clang
 
 #endif

@@ -26,6 +26,8 @@
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/PointerUnion.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/ADT/StringExtras.h"
 #include <optional>
 
@@ -1239,6 +1241,8 @@ static void diagnoseUnsatisfiedRequirement(Sema &S,
 static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
                                                         Expr *SubstExpr,
                                                         bool First = true);
+static bool hasInnerExplanation(Sema &S,
+                                const ASTConstraintSatisfaction &Satisfaction);
 
 static void diagnoseUnsatisfiedRequirement(Sema &S,
                                            concepts::NestedRequirement *Req,
@@ -1335,6 +1339,18 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
              diag::note_concept_specialization_constraint_evaluated_to_false)
           << (int)First << CSE;
     }
+    // Experimental: while explanations are collected, the message of an
+    // explained concept is taken, unless a concept it uses explains itself.
+    // The trace itself is unchanged.
+    if (S.CollectedExplanations) {
+      if (std::optional<std::string> Text = S.getDiagnosticAnnotationText(
+              CSE->getNamedConcept(), "explain", CSE->getTemplateArguments());
+          Text && !hasInnerExplanation(S, CSE->getSatisfaction())) {
+        S.CollectedExplanations->emplace_back(
+            SubstExpr->getSourceRange().getBegin(), std::move(*Text));
+        return;
+      }
+    }
     S.DiagnoseUnsatisfiedConstraint(CSE->getSatisfaction());
     return;
   } else if (auto *RE = dyn_cast<RequiresExpr>(SubstExpr)) {
@@ -1366,6 +1382,201 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
   S.DiagnoseTypeTraitDetails(SubstExpr);
 }
 
+/// Whether RD is std::meta::NAME, inline namespaces aside.
+static bool isStdMetaClass(const CXXRecordDecl *RD, StringRef Name) {
+  if (!RD || !RD->getIdentifier() || RD->getName() != Name)
+    return false;
+  SmallVector<StringRef, 2> Scopes;
+  for (const DeclContext *DC = RD->getDeclContext(); !DC->isTranslationUnit();
+       DC = DC->getParent()) {
+    const auto *NS = dyn_cast<NamespaceDecl>(DC);
+    if (!NS)
+      return false;
+    if (NS->isInline())
+      continue;
+    if (!NS->getIdentifier())
+      return false;
+    Scopes.push_back(NS->getName());
+  }
+  return Scopes.size() == 2 && Scopes[0] == "meta" && Scopes[1] == "std";
+}
+
+std::optional<std::string>
+Sema::getDiagnosticAnnotationText(const Decl *D, StringRef Name,
+                                  ArrayRef<TemplateArgument> Args,
+                                  bool Inherited) {
+  // Never in a SFINAE context: a diagnostic built there is not shown, while
+  // the evaluation would instantiate templates in a program that may be
+  // well-formed.
+  if (!D || !getLangOpts().Reflection || InDiagnosticAnnotation ||
+      isSFINAEContext())
+    return std::nullopt;
+  for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>()) {
+    const Expr *Arg = A->getArg();
+    if (!Arg || !isStdMetaClass(Arg->getType()->getAsCXXRecordDecl(), Name))
+      continue;
+    APValue V = A->getValue();
+    if (!V.isStruct() || V.getStructNumBases() != 0 ||
+        V.getStructNumFields() < 1)
+      continue;
+    if (Inherited && (V.getStructNumFields() < 2 ||
+                      !V.getStructField(1).isInt() ||
+                      V.getStructField(1).getInt().isZero()))
+      continue;
+    const APValue &R = V.getStructField(0);
+    if (!R.isReflection() || R.getReflectionKind() != ReflectionKind::Template)
+      continue;
+    auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+        R.getReflectedTemplate().getAsTemplateDecl());
+    if (!FTD)
+      continue;
+
+    // The evaluation runs while another diagnostic is being reported: drop
+    // whatever it reports, and ignore the annotation if that is an error.
+    llvm::SaveAndRestore InAnnotation(InDiagnosticAnnotation, true);
+    bool PrevSuppress = Diags.getSuppressAllDiagnostics();
+    Diags.setSuppressAllDiagnostics(true);
+    DiagnosticErrorTrap Errors(Diags);
+    auto Restore = llvm::make_scope_exit(
+        [&] { Diags.setSuppressAllDiagnostics(PrevSuppress); });
+    SFINAETrap Trap(*this);
+    EnterExpressionEvaluationContext Ctx(
+        *this, ExpressionEvaluationContext::ConstantEvaluated);
+
+    SourceLocation Loc = D->getLocation();
+    TemplateArgumentListInfo TAL(Loc, Loc);
+    for (const TemplateArgument &TA : Args) {
+      if (TA.getKind() == TemplateArgument::Pack) {
+        for (const TemplateArgument &E : TA.pack_elements())
+          TAL.addArgument(getTrivialTemplateArgumentLoc(E, QualType(), Loc));
+      } else {
+        TAL.addArgument(getTrivialTemplateArgumentLoc(TA, QualType(), Loc));
+      }
+    }
+    LookupResult LR(*this, FTD->getDeclName(), Loc, LookupOrdinaryName);
+    LR.addDecl(FTD);
+    LR.resolveKind();
+    CXXScopeSpec SS;
+    ExprResult Fn = BuildTemplateIdExpr(SS, SourceLocation(), LR,
+                                        /*RequiresADL=*/false, &TAL);
+    if (Fn.isInvalid() || Trap.hasErrorOccurred() || Errors.hasErrorOccurred())
+      continue;
+    ExprResult Call = BuildCallExpr(nullptr, Fn.get(), Loc, {}, Loc);
+    if (Call.isInvalid() || Call.get()->isTypeDependent() ||
+        Call.get()->isValueDependent())
+      continue;
+    // A function found ill-formed stays ignored: its failed instantiation
+    // would otherwise be used as if it had succeeded.
+    const FunctionDecl *Callee = nullptr;
+    if (auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit()))
+      if ((Callee = CE->getDirectCallee()))
+        Callee = Callee->getCanonicalDecl();
+    if (Trap.hasErrorOccurred() || Errors.hasErrorOccurred()) {
+      if (Callee)
+        BrokenDiagnosticAnnotations.insert(Callee);
+      continue;
+    }
+    if (Callee && (BrokenDiagnosticAnnotations.contains(Callee) ||
+                   SilencedInstantiations.contains(Callee)))
+      continue;
+
+    auto Evaluate = [&]() -> std::optional<std::string> {
+      // Let std::define_static_string turn whatever range of char the
+      // function gave into a string with static storage, and read that.
+      NamespaceDecl *Std = getStdNamespace();
+      if (!Std)
+        return std::nullopt;
+      LookupResult DSS(*this,
+                       &PP.getIdentifierTable().get("define_static_string"),
+                       Loc, LookupOrdinaryName);
+      if (!LookupQualifiedName(DSS, Std) || DSS.empty())
+        return std::nullopt;
+      ExprResult DSSFn = BuildDeclarationNameExpr(CXXScopeSpec(), DSS,
+                                                  /*NeedsADL=*/false);
+      if (DSSFn.isInvalid())
+        return std::nullopt;
+      Expr *CallArg = Call.get();
+      ExprResult Str = BuildCallExpr(nullptr, DSSFn.get(), Loc, CallArg, Loc);
+      if (Str.isInvalid() || Trap.hasErrorOccurred() ||
+          Errors.hasErrorOccurred())
+        return std::nullopt;
+      // Read it through a std::string_view, as a static_assert message.
+      LookupResult SV(*this, &PP.getIdentifierTable().get("string_view"), Loc,
+                      LookupOrdinaryName);
+      if (!LookupQualifiedName(SV, Std) || !SV.isSingleResult())
+        return std::nullopt;
+      auto *SVDecl = dyn_cast<TypeDecl>(SV.getFoundDecl());
+      if (!SVDecl)
+        return std::nullopt;
+      QualType SVType = Context.getTypeDeclType(SVDecl);
+      Expr *StrArg = Str.get();
+      ExprResult View = BuildCXXTypeConstructExpr(
+          Context.getTrivialTypeSourceInfo(SVType, Loc), Loc, StrArg, Loc,
+          /*ListInitialization=*/false);
+      if (View.isInvalid() || Trap.hasErrorOccurred() ||
+          Errors.hasErrorOccurred())
+        return std::nullopt;
+      View = ActOnFinishFullExpr(View.get(), Loc, /*DiscardedValue=*/false,
+                                 /*IsConstexpr=*/true);
+      if (View.isInvalid() || Errors.hasErrorOccurred())
+        return std::nullopt;
+      std::string Text;
+      if (!EvaluateAsString(View.get(), Text, Context,
+                            StringEvaluationContext::StaticAssert,
+                            /*ErrorOnInvalidMessage=*/true) ||
+          Text.empty())
+        return std::nullopt;
+      return Text;
+    };
+    std::optional<std::string> Text = Evaluate();
+    if (Trap.hasErrorOccurred() || Errors.hasErrorOccurred()) {
+      if (Callee)
+        BrokenDiagnosticAnnotations.insert(Callee);
+      continue;
+    }
+    if (Text)
+      return Text;
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> Sema::getDisplayAsText(const Type *T) {
+  if (!T || InDiagnosticAnnotation || isSFINAEContext())
+    return std::nullopt;
+  const Type *Canon = T->getCanonicalTypeInternal().getTypePtr();
+  if (Canon->isDependentType())
+    return std::nullopt;
+  auto *RD = Canon->getAsCXXRecordDecl();
+  if (!RD || !(RD = RD->getDefinition()) || RD->isBeingDefined() ||
+      RD->isInvalidDecl())
+    return std::nullopt;
+  if (auto It = DisplayAsCache.find(Canon); It != DisplayAsCache.end())
+    return It->second;
+
+  TemplateArgument Arg{QualType(Canon, 0)};
+  std::optional<std::string> Text =
+      getDiagnosticAnnotationText(RD, "display_as", Arg);
+  // Failing that, an inherited annotation of the nearest public base.  Which
+  // base wins under multiple inheritance is an open question.
+  SmallVector<const CXXRecordDecl *, 8> Queue{RD};
+  llvm::SmallPtrSet<const CXXRecordDecl *, 8> Seen;
+  for (unsigned I = 0; !Text && I < Queue.size(); ++I) {
+    for (const CXXBaseSpecifier &B : Queue[I]->bases()) {
+      if (B.getAccessSpecifier() != AS_public)
+        continue;
+      auto *Base = B.getType()->getAsCXXRecordDecl();
+      if (!Base || !(Base = Base->getDefinition()) || !Seen.insert(Base).second)
+        continue;
+      if ((Text = getDiagnosticAnnotationText(Base, "display_as", Arg,
+                                              /*Inherited=*/true)))
+        break;
+      Queue.push_back(Base);
+    }
+  }
+  DisplayAsCache[Canon] = Text;
+  return Text;
+}
+
 template <typename SubstitutionDiagnostic>
 static void diagnoseUnsatisfiedConstraintExpr(
     Sema &S, const llvm::PointerUnion<Expr *, SubstitutionDiagnostic *> &Record,
@@ -1379,15 +1590,58 @@ static void diagnoseUnsatisfiedConstraintExpr(
   diagnoseWellFormedUnsatisfiedConstraintExpr(S, cast<Expr *>(Record), First);
 }
 
+/// Experimental: the std::meta::explain messages that diagnosing Records
+/// would give, collected silently.
+template <typename RecordRange>
+static SmallVector<std::pair<SourceLocation, std::string>, 2>
+collectExplanations(Sema &S, const RecordRange &Records) {
+  SmallVector<std::pair<SourceLocation, std::string>, 2> Texts;
+  if (!S.getLangOpts().Reflection || S.isSFINAEContext())
+    return Texts;
+  llvm::SaveAndRestore<SmallVectorImpl<std::pair<SourceLocation, std::string>> *>
+      Collect(S.CollectedExplanations, &Texts);
+  bool PrevSuppress = S.Diags.getSuppressAllDiagnostics();
+  S.Diags.setSuppressAllDiagnostics(true);
+  for (auto &Record : Records)
+    diagnoseUnsatisfiedConstraintExpr(S, Record);
+  S.Diags.setSuppressAllDiagnostics(PrevSuppress);
+  return Texts;
+}
+
+static bool hasInnerExplanation(Sema &S,
+                                const ASTConstraintSatisfaction &Satisfaction) {
+  return !collectExplanations(S, Satisfaction).empty();
+}
+
+/// Diagnoses each of Records.  Experimental: at the outermost level, the
+/// std::meta::explain messages of the unsatisfied concepts come first, before
+/// the trace of how the constraints were checked, whatever their depth.
+template <typename RecordRange>
+static void diagnoseUnsatisfiedConstraintRecords(Sema &S,
+                                                 const RecordRange &Records,
+                                                 bool First) {
+  if (!S.CollectedExplanations && !S.InConstraintDiagnosis) {
+    SmallVector<std::pair<SourceLocation, std::string>, 2> Texts =
+        collectExplanations(S, Records);
+    for (unsigned I = 0; I != Texts.size(); ++I)
+      if (llvm::none_of(llvm::ArrayRef(Texts).take_front(I),
+                        [&](const auto &T) { return T == Texts[I]; }))
+        S.Diag(Texts[I].first, diag::note_concept_explanation)
+            << Texts[I].second;
+  }
+  llvm::SaveAndRestore InDiagnosis(S.InConstraintDiagnosis, true);
+  for (auto &Record : Records) {
+    diagnoseUnsatisfiedConstraintExpr(S, Record, First);
+    First = false;
+  }
+}
+
 void
 Sema::DiagnoseUnsatisfiedConstraint(const ConstraintSatisfaction& Satisfaction,
                                     bool First) {
   assert(!Satisfaction.IsSatisfied &&
          "Attempted to diagnose a satisfied constraint");
-  for (auto &Record : Satisfaction.Details) {
-    diagnoseUnsatisfiedConstraintExpr(*this, Record, First);
-    First = false;
-  }
+  diagnoseUnsatisfiedConstraintRecords(*this, Satisfaction.Details, First);
 }
 
 void Sema::DiagnoseUnsatisfiedConstraint(
@@ -1395,10 +1649,7 @@ void Sema::DiagnoseUnsatisfiedConstraint(
     bool First) {
   assert(!Satisfaction.IsSatisfied &&
          "Attempted to diagnose a satisfied constraint");
-  for (auto &Record : Satisfaction) {
-    diagnoseUnsatisfiedConstraintExpr(*this, Record, First);
-    First = false;
-  }
+  diagnoseUnsatisfiedConstraintRecords(*this, Satisfaction, First);
 }
 
 const NormalizedConstraint *Sema::getNormalizedAssociatedConstraints(

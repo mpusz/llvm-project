@@ -442,6 +442,18 @@ _LIBCPP_BEGIN_NAMESPACE_REFLECTION_V2
 // An opaque handle to a reflected entity.
 using info = decltype(^^int);
 
+#ifdef __cpp_diagnostic_annotations
+// Experimental: annotations that change diagnostics, never meaning.  A
+// concept annotated with explain{^^F} is explained, when it is not satisfied,
+// by the text F<Args...>() returns, Args being the arguments of the
+// concept-id.  A class annotated with display_as{^^F} is spelled in
+// diagnostics as the text F<T>() returns, T being the class.  With inherited,
+// so is a class derived from it that has no display_as of its own, T being
+// the derived class.  An empty text leaves the class spelled as declared.
+struct explain { info function; };
+struct display_as { info function; bool inherited = false; };
+#endif
+
 template <typename R>
 concept reflection_range =
   ranges::input_range<R> &&

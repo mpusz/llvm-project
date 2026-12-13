@@ -136,6 +136,7 @@ public:
   void AppendScope(DeclContext *DC, raw_ostream &OS,
                    DeclarationName NameInScope);
   void printTag(TagDecl *T, raw_ostream &OS);
+  bool printDisplayAs(const Type *T, raw_ostream &OS);
   void printFunctionAfter(const FunctionType::ExtInfo &Info, raw_ostream &OS);
 #define ABSTRACT_TYPE(CLASS, PARENT)
 #define TYPE(CLASS, PARENT)                                                    \
@@ -1585,7 +1586,21 @@ void TypePrinter::printTag(TagDecl *D, raw_ostream &OS) {
   spaceBeforePlaceHolder(OS);
 }
 
+bool TypePrinter::printDisplayAs(const Type *T, raw_ostream &OS) {
+  if (!Policy.Callbacks)
+    return false;
+  std::optional<std::string> S = Policy.Callbacks->displayAs(T);
+  if (!S)
+    return false;
+  OS << *S;
+  spaceBeforePlaceHolder(OS);
+  return true;
+}
+
 void TypePrinter::printRecordBefore(const RecordType *T, raw_ostream &OS) {
+  if (printDisplayAs(T, OS))
+    return;
+
   // Print the preferred name if we have one for this type.
   if (Policy.UsePreferredNames) {
     for (const auto *PNA : T->getDecl()->specific_attrs<PreferredNameAttr>()) {
@@ -1702,6 +1717,8 @@ void TypePrinter::printTemplateId(const TemplateSpecializationType *T,
 void TypePrinter::printTemplateSpecializationBefore(
                                             const TemplateSpecializationType *T,
                                             raw_ostream &OS) {
+  if (!T->isDependentType() && printDisplayAs(T, OS))
+    return;
   printTemplateId(T, OS, Policy.FullyQualifiedName);
 }
 
@@ -1734,6 +1751,12 @@ void TypePrinter::printElaboratedBefore(const ElaboratedType *T,
     spaceBeforePlaceHolder(OS);
     return;
   }
+
+  // A class spelled by a std::meta::display_as annotation is spelled whole,
+  // without the qualifier it was written with.
+  if (isa<RecordType, TemplateSpecializationType>(T->getNamedType()) &&
+      !T->isDependentType() && printDisplayAs(T, OS))
+    return;
 
   if (Policy.SuppressElaboration) {
     printBefore(T->getNamedType(), OS);

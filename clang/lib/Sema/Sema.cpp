@@ -341,6 +341,9 @@ Sema::Sema(Preprocessor &pp, ASTContext &ctxt, ASTConsumer &consumer,
 
   // Tell diagnostics how to render things from the AST library.
   Diags.SetArgToStringFn(&FormatASTNodeDiagnosticArgument, &Context);
+  if (getLangOpts().Reflection && getLangOpts().AnnotationAttributes &&
+      getLangOpts().DiagnosticDisplayAs)
+    Context.DiagnosticPrintingCallbacks = &DisplayAsPrinting;
 
   // This evaluation context exists to ensure that there's always at least one
   // valid evaluation context available. It is never removed from the
@@ -594,6 +597,9 @@ Sema::~Sema() {
          "failed to clean up an InstantiatingTemplate?");
 
   if (VisContext) FreeVisContext();
+
+  if (Context.DiagnosticPrintingCallbacks == &DisplayAsPrinting)
+    Context.DiagnosticPrintingCallbacks = nullptr;
 
   // Kill all the active scopes.
   for (sema::FunctionScopeInfo *FSI : FunctionScopes)

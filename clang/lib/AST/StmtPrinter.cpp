@@ -2268,8 +2268,33 @@ void StmtPrinter::VisitCXXDefaultInitExpr(CXXDefaultInitExpr *Node) {
   // Nothing to print: we picked up the default initializer.
 }
 
+/// Whether E, a value of the class type T made from no arguments, as `T{}`,
+/// is spelled by a std::meta::display_as annotation of T, which then stands
+/// for the value too.
+static bool isDisplayedAsValue(const PrintingPolicy &Policy, QualType T,
+                               unsigned NumArgs) {
+  return NumArgs == 0 && Policy.Callbacks &&
+         Policy.Callbacks->displayAs(T.getTypePtr());
+}
+
 void StmtPrinter::VisitCXXFunctionalCastExpr(CXXFunctionalCastExpr *Node) {
   auto TargetType = Node->getType();
+  if (Node->isListInitialization()) {
+    const Expr *Init = Node->getSubExpr()->IgnoreImplicit();
+    unsigned NumArgs = ~0u;
+    if (const auto *ILE = dyn_cast<InitListExpr>(Init)) {
+      // As written: the semantic form also initializes the bases.
+      if (ILE->isSemanticForm() && ILE->getSyntacticForm())
+        ILE = ILE->getSyntacticForm();
+      NumArgs = ILE->getNumInits();
+    }
+    else if (const auto *CE = dyn_cast<CXXConstructExpr>(Init))
+      NumArgs = CE->getNumArgs();
+    if (isDisplayedAsValue(Policy, TargetType, NumArgs)) {
+      TargetType.print(OS, Policy);
+      return;
+    }
+  }
   auto *Auto = TargetType->getContainedDeducedType();
   bool Bare = Auto && Auto->isDeduced();
 
@@ -2294,6 +2319,8 @@ void StmtPrinter::VisitCXXBindTemporaryExpr(CXXBindTemporaryExpr *Node) {
 
 void StmtPrinter::VisitCXXTemporaryObjectExpr(CXXTemporaryObjectExpr *Node) {
   Node->getType().print(OS, Policy);
+  if (isDisplayedAsValue(Policy, Node->getType(), Node->getNumArgs()))
+    return;
   if (Node->isStdInitListInitialization())
     /* Nothing to do; braces are part of creating the std::initializer_list. */;
   else if (Node->isListInitialization())

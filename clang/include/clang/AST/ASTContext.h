@@ -821,6 +821,11 @@ public:
     PrintingPolicy = Policy;
   }
 
+  /// Experimental diagnostic annotations: the callbacks that the printing
+  /// policy carries while a diagnostic is formatted, under a
+  /// DiagnosticPrintingScope.
+  const PrintingCallbacks *DiagnosticPrintingCallbacks = nullptr;
+
   SourceManager& getSourceManager() { return SourceMgr; }
   const SourceManager& getSourceManager() const { return SourceMgr; }
 

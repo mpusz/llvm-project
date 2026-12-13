@@ -355,6 +355,25 @@ static bool FormatTemplateTypeDiff(ASTContext &Context, QualType FromType,
                                    bool PrintFromType, bool ElideType,
                                    bool ShowColors, raw_ostream &OS);
 
+DiagnosticPrintingScope::DiagnosticPrintingScope(ASTContext &Context)
+    : Context(Context) {
+  if (!Context.DiagnosticPrintingCallbacks ||
+      Context.getPrintingPolicy().Callbacks)
+    return;
+  PrintingPolicy Policy = Context.getPrintingPolicy();
+  Policy.Callbacks = Context.DiagnosticPrintingCallbacks;
+  Context.setPrintingPolicy(Policy);
+  Active = true;
+}
+
+DiagnosticPrintingScope::~DiagnosticPrintingScope() {
+  if (!Active)
+    return;
+  PrintingPolicy Policy = Context.getPrintingPolicy();
+  Policy.Callbacks = nullptr;
+  Context.setPrintingPolicy(Policy);
+}
+
 void clang::FormatASTNodeDiagnosticArgument(
     DiagnosticsEngine::ArgumentKind Kind,
     intptr_t Val,
@@ -365,6 +384,7 @@ void clang::FormatASTNodeDiagnosticArgument(
     void *Cookie,
     ArrayRef<intptr_t> QualTypeVals) {
   ASTContext &Context = *static_cast<ASTContext*>(Cookie);
+  DiagnosticPrintingScope DisplayAs(Context);
 
   size_t OldEnd = Output.size();
   llvm::raw_svector_ostream OS(Output);
@@ -408,7 +428,14 @@ void clang::FormatASTNodeDiagnosticArgument(
       QualType ToType =
           QualType::getFromOpaquePtr(reinterpret_cast<void*>(TDT.ToType));
 
-      if (FormatTemplateTypeDiff(Context, FromType, ToType, TDT.PrintTree,
+      // A class spelled by a std::meta::display_as annotation is printed
+      // whole: its template arguments might not even appear in its spelling.
+      const PrintingCallbacks *CB = Context.getPrintingPolicy().Callbacks;
+      bool DisplayedAs =
+          CB && (CB->displayAs(FromType.getTypePtr()) ||
+                 CB->displayAs(ToType.getTypePtr()));
+      if (!DisplayedAs &&
+          FormatTemplateTypeDiff(Context, FromType, ToType, TDT.PrintTree,
                                  TDT.PrintFromType, TDT.ElideType,
                                  TDT.ShowColors, OS)) {
         NeedQuotes = !TDT.PrintTree;
@@ -460,6 +487,17 @@ void clang::FormatASTNodeDiagnosticArgument(
         Qualified = false;
       }
       const NamedDecl *ND = reinterpret_cast<const NamedDecl*>(Val);
+      // A class is spelled as its std::meta::display_as annotation gives it
+      // wherever the diagnostic names it, as a type or as a declaration.
+      if (const auto *RD = dyn_cast<CXXRecordDecl>(ND);
+          RD && Context.getPrintingPolicy().Callbacks) {
+        if (std::optional<std::string> S =
+                Context.getPrintingPolicy().Callbacks->displayAs(
+                    Context.getTypeDeclType(RD).getTypePtr())) {
+          OS << *S;
+          break;
+        }
+      }
       ND->getNameForDiagnostic(OS, Context.getPrintingPolicy(), Qualified);
       break;
     }
@@ -1938,8 +1976,7 @@ class TemplateDiff {
         // FIXME: Diffing the APValue would be neat.
         // FIXME: Suppress this and use the full name of the declaration if the
         // parameter is a pointer or reference.
-        TPO->getType().getUnqualifiedType().print(OS, Policy);
-        TPO->printAsInit(OS, Policy);
+        TPO->printAsExpr(OS, Policy);
         return;
       }
       VD->printName(OS, Policy);

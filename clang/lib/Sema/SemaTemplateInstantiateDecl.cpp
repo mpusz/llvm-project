@@ -5536,6 +5536,7 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
                                          bool AtEndOfTU) {
   if (Function->isInvalidDecl() || isa<CXXDeductionGuideDecl>(Function))
     return;
+  SilencedInstantiationRecorder Silenced(*this, Function);
 
   // Never instantiate an explicit specialization except if it is a class scope
   // explicit specialization.
@@ -6194,6 +6195,7 @@ void Sema::BuildVariableInstantiation(
 void Sema::InstantiateVariableInitializer(
     VarDecl *Var, VarDecl *OldVar,
     const MultiLevelTemplateArgumentList &TemplateArgs) {
+  SilencedInstantiationRecorder Silenced(*this, Var);
   if (ASTMutationListener *L = getASTContext().getASTMutationListener())
     L->VariableDefinitionInstantiated(Var);
 

@@ -1315,6 +1315,15 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     return;
   }
   case APValue::Struct: {
+    // A value of a class spelled by a std::meta::display_as annotation reads
+    // as the class's spelling.
+    if (Policy.Callbacks) {
+      if (std::optional<std::string> S =
+              Policy.Callbacks->displayAs(Ty.getTypePtr())) {
+        Out << *S;
+        return;
+      }
+    }
     Out << '{';
     const RecordDecl *RD = Ty->castAs<RecordType>()->getDecl();
     bool First = true;

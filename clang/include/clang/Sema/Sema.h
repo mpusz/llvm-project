@@ -5954,6 +5954,81 @@ public:
                         StringEvaluationContext EvalContext,
                         bool ErrorOnInvalidMessage);
 
+  /// Experimental diagnostic annotations: the text that the function named by
+  /// a std::meta::NAME annotation of D returns when called with ARGS as its
+  /// template arguments.  With INHERITED, only an annotation whose second
+  /// member is true counts.  Nothing, saying nothing, if there is no such
+  /// annotation, the call is ill-formed or not a constant expression, or the
+  /// text is empty: a broken annotation leaves a diagnostic as it would be
+  /// without it.  The text is only ever used for diagnostics.
+  std::optional<std::string>
+  getDiagnosticAnnotationText(const Decl *D, StringRef Name,
+                              ArrayRef<TemplateArgument> Args,
+                              bool Inherited = false);
+  bool InDiagnosticAnnotation = false;
+
+  /// Experimental: while non-null, the std::meta::explain messages of the
+  /// unsatisfied concepts are collected here instead of being given, so that
+  /// they can be given first, before the trace of how the constraints were
+  /// checked.
+  SmallVectorImpl<std::pair<SourceLocation, std::string>>
+      *CollectedExplanations = nullptr;
+  bool InConstraintDiagnosis = false;
+
+  /// Experimental diagnostic annotations: the spelling that a
+  /// std::meta::display_as annotation gives the class type T in diagnostics,
+  /// or nothing.  The annotation is the class's own or, failing that, an
+  /// inherited one of its nearest public base, breadth first, in declaration
+  /// order.  Only a complete class is spelled so, and never while an
+  /// annotation is being evaluated.
+  std::optional<std::string> getDisplayAsText(const Type *T);
+
+  class DisplayAsCallbacks final : public PrintingCallbacks {
+    Sema &S;
+
+  public:
+    explicit DisplayAsCallbacks(Sema &S) : S(S) {}
+    std::optional<std::string> displayAs(const Type *T) const override {
+      return S.getDisplayAsText(T);
+    }
+  };
+  DisplayAsCallbacks DisplayAsPrinting{*this};
+  llvm::DenseMap<const Type *, std::optional<std::string>> DisplayAsCache;
+
+  /// The entities whose instantiation gave errors that were dropped because
+  /// it happened while a diagnostic annotation was being evaluated, and the
+  /// annotation functions whose evaluation did so.
+  llvm::SmallPtrSet<const Decl *, 4> SilencedInstantiations;
+  llvm::SmallPtrSet<const Decl *, 4> BrokenDiagnosticAnnotations;
+
+  /// Remembers D among SilencedInstantiations if its instantiation, for a
+  /// diagnostic annotation, gives an error.
+  class SilencedInstantiationRecorder {
+    Sema &S;
+    const Decl *D;
+    std::optional<DiagnosticErrorTrap> Errors;
+
+  public:
+    SilencedInstantiationRecorder(Sema &S, const Decl *D) : S(S), D(D) {
+      if (S.InDiagnosticAnnotation)
+        Errors.emplace(S.Diags);
+    }
+    ~SilencedInstantiationRecorder() {
+      if (Errors && Errors->hasErrorOccurred())
+        S.SilencedInstantiations.insert(D->getCanonicalDecl());
+    }
+  };
+
+  /// D is used by the program: if its instantiation gave errors that were
+  /// dropped while a diagnostic annotation was evaluated, the program is
+  /// ill-formed, and nothing else will say so.
+  void DiagnoseSilencedInstantiation(SourceLocation Loc, const NamedDecl *D) {
+    if (SilencedInstantiations.empty() || InDiagnosticAnnotation || !D)
+      return;
+    if (SilencedInstantiations.erase(D->getCanonicalDecl()))
+      Diag(Loc, diag::err_diagnostic_annotation_silenced_instantiation) << D;
+  }
+
   Decl *ActOnStaticAssertDeclaration(SourceLocation StaticAssertLoc,
                                      Expr *AssertExpr, Expr *AssertMessageExpr,
                                      SourceLocation RParenLoc);

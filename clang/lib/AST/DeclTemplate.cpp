@@ -1626,6 +1626,10 @@ void TemplateParamObjectDecl::printAsExpr(llvm::raw_ostream &OS) const {
 void TemplateParamObjectDecl::printAsExpr(llvm::raw_ostream &OS,
                                           const PrintingPolicy &Policy) const {
   getType().getUnqualifiedType().print(OS, Policy);
+  // A class spelled by a std::meta::display_as annotation stands for its
+  // value as well.
+  if (Policy.Callbacks && Policy.Callbacks->displayAs(getType().getTypePtr()))
+    return;
   printAsInit(OS, Policy);
 }
 

@@ -3117,6 +3117,10 @@ def note_atomic_constraint_evaluated_to_false
     : Note<"%select{and|because}0 %1 evaluated to false">;
 def note_concept_specialization_constraint_evaluated_to_false
     : Note<"%select{and|because}0 %1 evaluated to false">;
+def note_concept_explanation : Note<"%0">;
+def err_diagnostic_annotation_silenced_instantiation : Error<
+  "%0 is ill-formed; its errors were not shown because it was first "
+  "instantiated to evaluate a diagnostic annotation">;
 def note_single_arg_concept_specialization_constraint_evaluated_to_false : Note<
   "%select{and|because}0 %1 does not satisfy %2">;
 def note_atomic_constraint_evaluated_to_false_elaborated

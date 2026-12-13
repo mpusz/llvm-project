@@ -18378,6 +18378,7 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
                                   bool MightBeOdrUse) {
   assert(Func && "No function?");
 
+  DiagnoseSilencedInstantiation(Loc, Func);
   Func->setReferenced();
 
   // Recursive functions aren't really used until they're used from some other
@@ -20112,6 +20113,7 @@ static void DoMarkVarDeclReferenced(
   assert((!E || isa<DeclRefExpr>(E) || isa<MemberExpr>(E) ||
           isa<FunctionParmPackExpr>(E)) &&
          "Invalid Expr argument to DoMarkVarDeclReferenced");
+  SemaRef.DiagnoseSilencedInstantiation(Loc, Var);
   Var->setReferenced();
 
   if (Var->isInvalidDecl())

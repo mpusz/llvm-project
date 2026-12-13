@@ -773,6 +773,9 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
   // C++26 features supported in earlier language modes.
   Builder.defineMacro("__cpp_pack_indexing", "202311L");
   Builder.defineMacro("__cpp_deleted_function", "202403L");
+  // Experimental: std::meta::explain and std::meta::display_as annotations.
+  if (LangOpts.Reflection && LangOpts.AnnotationAttributes)
+    Builder.defineMacro("__cpp_diagnostic_annotations", "202612L");
   Builder.defineMacro("__cpp_variadic_friend", "202403L");
   // Builder.defineMacro("__cpp_trivial_relocatability", "202502L");
 

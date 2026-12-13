@@ -13,6 +13,7 @@
 #include "TreeTransform.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/ASTDiagnostic.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
@@ -11361,6 +11362,9 @@ Sema::getTemplateArgumentBindingsText(const TemplateParameterList *Params,
 
   if (!Params || Params->size() == 0 || NumArgs == 0)
     return std::string();
+
+  // The text is only ever part of a diagnostic.
+  DiagnosticPrintingScope DisplayAs(Context);
 
   for (unsigned I = 0, N = Params->size(); I != N; ++I) {
     if (I >= NumArgs)
