@@ -51,8 +51,14 @@ task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.c
   The nested default argument is evaluated at the outermost call site
   (CWG2631), and a misuse is diagnosed there, at the call the user wrote.
 - **Templates:** checked in each instantiation.
-- **Unevaluated operands** (`decltype`, `sizeof`, `requires`): nothing is
-  evaluated, and no coroutine is needed.
+- **Unevaluated operands** (`decltype`, `sizeof`, `noexcept`, `requires`):
+  nothing is evaluated, and no coroutine is needed, also through the nested
+  default argument of the library form.
+- **Default member initializers:** the builtin written there directly is
+  ill-formed. The library form used there is checked where the initializer is
+  used, as `std::source_location::current()` reports that place: aggregate
+  initialization in a coroutine takes that coroutine's context, and a
+  constructor, which is not a coroutine, is ill-formed.
 
 ## 2. "Stopped" reported by the awaiter (variant B)
 
@@ -105,8 +111,10 @@ struct awaiter {
    call site by `promise.context()`"? Or should the expression have a type of
    its own, for example a deduced type?
 2. **Which coroutine is "enclosing".** The prototype takes the innermost
-   function, so a lambda inside a coroutine is not the coroutine. A default
-   member initializer and a namespace-scope initializer are ill-formed. A
+   function, so a lambda inside a coroutine is not the coroutine. The builtin
+   written in a default member initializer or a namespace-scope initializer is
+   ill-formed. The library form in a default member initializer is checked
+   where it is used (see above). A
    lambda that is itself a coroutine uses its own promise. Is that the intended
    rule?
 3. **Nested default arguments.** The library form above (a function whose own
@@ -119,7 +127,9 @@ struct awaiter {
 4. **Unevaluated operands.** `decltype(f())` outside a coroutine is
    well-formed in the prototype. The wording should say that the
    "only in a coroutine" requirement applies only where the expression is
-   potentially evaluated.
+   potentially evaluated. This also holds for the library form, whose
+   default argument is rebuilt in an evaluation context of its own: the
+   prototype asks the context of the outermost call.
 5. **When the check happens.** "Is a coroutine" is a property of the whole
    body, so a use before the first `co_await` is only diagnosed at the end of
    the body. A direct use in a body gets its type from the promise found

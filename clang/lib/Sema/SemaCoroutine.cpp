@@ -2293,13 +2293,19 @@ ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
   }
   SourceLocation Loc = UseLoc.isValid() ? UseLoc : BuiltinLoc;
 
-  // In an unevaluated operand (decltype, sizeof, requires) nothing is
-  // evaluated, so a default argument needs no enclosing coroutine. A default
-  // argument is rebuilt in an evaluation context of its own: ask the one of the
-  // call.
-  bool Unevaluated = Rec.DelayedDefaultInitializationContext
-                         ? parentEvaluationContext().isUnevaluated()
-                         : isUnevaluatedContext();
+  // In an unevaluated operand (decltype, sizeof, noexcept, requires) nothing
+  // is evaluated, so a default argument needs no enclosing coroutine. A default
+  // argument is rebuilt in an evaluation context of its own, and one reached
+  // through another default argument (the library form) in one more: ask the
+  // context of the outermost call, the one the user wrote.
+  bool Unevaluated = isUnevaluatedContext();
+  if (Rec.DelayedDefaultInitializationContext)
+    for (const ExpressionEvaluationContextRecord &Outer :
+         llvm::reverse(ExprEvalContexts))
+      if (!Outer.DelayedDefaultInitializationContext) {
+        Unevaluated = Outer.isUnevaluated();
+        break;
+      }
   if (Unevaluated && !Ty.isNull())
     return new (Context) CoroutineContextExpr(Ty, BuiltinLoc, RParenLoc, Param,
                                               UseLoc, /*IsPlaceholder=*/false);

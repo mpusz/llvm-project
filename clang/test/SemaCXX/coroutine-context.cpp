@@ -128,7 +128,7 @@ task wrong() {
 // function whose own default argument is the builtin. The nested default
 // argument is evaluated at the outermost call site.
 namespace library_form {
-inline ctx_t current_coroutine_context(ctx_t c = __builtin_current_coroutine_context()) { return c; } // expected-note 2 {{in the default argument of parameter 'c' of 'current_coroutine_context', used here}}
+inline ctx_t current_coroutine_context(ctx_t c = __builtin_current_coroutine_context()) { return c; } // expected-note 3 {{in the default argument of parameter 'c' of 'current_coroutine_context', used here}}
 
 task callee(ctx_t = current_coroutine_context());
 
@@ -142,4 +142,24 @@ task lambda_in_coroutine() {
   (void)l;
   co_return;
 }
+
+// Unevaluated operands evaluate nothing, so they need no enclosing coroutine,
+// also through the nested default argument.
+using unevaluated_type = decltype(callee());
+static_assert(sizeof(callee()) > 0);
+static_assert(noexcept(callee()) || true);
+static_assert(requires { callee(); });
+
+// A default member initializer is checked where it is used: aggregate
+// initialization in a coroutine takes that coroutine's context, a constructor
+// is not a coroutine.
+struct aggregate {
+  ctx_t c = current_coroutine_context();
+};
+task aggregate_in_coroutine() { aggregate a{}; (void)a; co_return; } // ok
+struct with_constructor {
+  ctx_t c = current_coroutine_context();
+  with_constructor() {} // expected-error {{'__builtin_current_coroutine_context()' used in 'with_constructor', which is not a coroutine}} \
+                        // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
+};
 } // namespace library_form
