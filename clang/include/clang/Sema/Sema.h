@@ -5973,6 +5973,9 @@ public:
   /// checked.
   SmallVectorImpl<std::pair<SourceLocation, std::string>>
       *CollectedExplanations = nullptr;
+  /// Experimental: set while collecting when a failure is found that no
+  /// std::meta::explain message covers.
+  bool CollectedUnexplainedFailure = false;
   bool InConstraintDiagnosis = false;
 
   /// Experimental diagnostic annotations: the spelling that a

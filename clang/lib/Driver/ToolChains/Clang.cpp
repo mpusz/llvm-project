@@ -7425,6 +7425,8 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
   // annotations.
   Args.addOptOutFlag(CmdArgs, options::OPT_fdiagnostic_display_as,
                      options::OPT_fno_diagnostic_display_as);
+  Args.addOptInFlag(CmdArgs, options::OPT_fdiagnostic_explain_trace,
+                    options::OPT_fno_diagnostic_explain_trace);
   // -freflection-latest is likewise off by default.
   Args.addOptInFlag(CmdArgs, options::OPT_freflection_latest,
                     options::OPT_fno_reflection_latest);

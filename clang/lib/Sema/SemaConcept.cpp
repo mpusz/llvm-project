@@ -1264,6 +1264,13 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
                                                         Expr *SubstExpr,
                                                         bool First) {
   SubstExpr = SubstExpr->IgnoreParenImpCasts();
+  // Experimental: anything but a conjunction, a disjunction or a concept is a
+  // failure of its own, which no explanation covers.
+  if (S.CollectedExplanations && !isa<ConceptSpecializationExpr>(SubstExpr)) {
+    auto *BO = dyn_cast<BinaryOperator>(SubstExpr);
+    if (!BO || (BO->getOpcode() != BO_LAnd && BO->getOpcode() != BO_LOr))
+      S.CollectedUnexplainedFailure = true;
+  }
   if (BinaryOperator *BO = dyn_cast<BinaryOperator>(SubstExpr)) {
     switch (BO->getOpcode()) {
     // These two cases will in practice only be reached when using fold
@@ -1582,6 +1589,8 @@ static void diagnoseUnsatisfiedConstraintExpr(
     Sema &S, const llvm::PointerUnion<Expr *, SubstitutionDiagnostic *> &Record,
     bool First = true) {
   if (auto *Diag = Record.template dyn_cast<SubstitutionDiagnostic *>()) {
+    if (S.CollectedExplanations)
+      S.CollectedUnexplainedFailure = true;
     S.Diag(Diag->first, diag::note_substituted_constraint_expr_is_ill_formed)
         << Diag->second;
     return;
@@ -1591,20 +1600,25 @@ static void diagnoseUnsatisfiedConstraintExpr(
 }
 
 /// Experimental: the std::meta::explain messages that diagnosing Records
-/// would give, collected silently.
+/// would give, collected silently.  Unexplained, if given, is set to whether
+/// some failure is not covered by any of them.
 template <typename RecordRange>
 static SmallVector<std::pair<SourceLocation, std::string>, 2>
-collectExplanations(Sema &S, const RecordRange &Records) {
+collectExplanations(Sema &S, const RecordRange &Records,
+                    bool *Unexplained = nullptr) {
   SmallVector<std::pair<SourceLocation, std::string>, 2> Texts;
   if (!S.getLangOpts().Reflection || S.isSFINAEContext())
     return Texts;
   llvm::SaveAndRestore<SmallVectorImpl<std::pair<SourceLocation, std::string>> *>
       Collect(S.CollectedExplanations, &Texts);
+  llvm::SaveAndRestore UnexplainedFailure(S.CollectedUnexplainedFailure, false);
   bool PrevSuppress = S.Diags.getSuppressAllDiagnostics();
   S.Diags.setSuppressAllDiagnostics(true);
   for (auto &Record : Records)
     diagnoseUnsatisfiedConstraintExpr(S, Record);
   S.Diags.setSuppressAllDiagnostics(PrevSuppress);
+  if (Unexplained)
+    *Unexplained = S.CollectedUnexplainedFailure;
   return Texts;
 }
 
@@ -1614,20 +1628,25 @@ static bool hasInnerExplanation(Sema &S,
 }
 
 /// Diagnoses each of Records.  Experimental: at the outermost level, the
-/// std::meta::explain messages of the unsatisfied concepts come first, before
-/// the trace of how the constraints were checked, whatever their depth.
+/// std::meta::explain messages of the unsatisfied concepts come first, whatever
+/// their depth.  When they cover every failure, they replace the trace of how
+/// the constraints were checked, unless -fdiagnostic-explain-trace asks for it.
 template <typename RecordRange>
 static void diagnoseUnsatisfiedConstraintRecords(Sema &S,
                                                  const RecordRange &Records,
                                                  bool First) {
   if (!S.CollectedExplanations && !S.InConstraintDiagnosis) {
+    bool Unexplained = true;
     SmallVector<std::pair<SourceLocation, std::string>, 2> Texts =
-        collectExplanations(S, Records);
+        collectExplanations(S, Records, &Unexplained);
     for (unsigned I = 0; I != Texts.size(); ++I)
       if (llvm::none_of(llvm::ArrayRef(Texts).take_front(I),
                         [&](const auto &T) { return T == Texts[I]; }))
         S.Diag(Texts[I].first, diag::note_concept_explanation)
             << Texts[I].second;
+    if (!Texts.empty() && !Unexplained &&
+        !S.getLangOpts().DiagnosticExplainTrace)
+      return;
   }
   llvm::SaveAndRestore InDiagnosis(S.InConstraintDiagnosis, true);
   for (auto &Record : Records) {

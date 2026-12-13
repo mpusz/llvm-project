@@ -3627,6 +3627,12 @@ defm diagnostic_display_as : BoolFOption<"diagnostic-display-as",
   NegFlag<SetFalse, [], [ClangOption, CC1Option],
           "Spell classes in diagnostics as declared, ignoring their "
           "std::meta::display_as annotations (experimental)">>;
+defm diagnostic_explain_trace : BoolFOption<"diagnostic-explain-trace",
+  LangOpts<"DiagnosticExplainTrace">, DefaultFalse,
+  PosFlag<SetTrue, [], [ClangOption, CC1Option],
+          "Print the trace of how constraints were checked also when "
+          "std::meta::explain messages cover every failure (experimental)">,
+  NegFlag<SetFalse>>;
 defm reflection_latest : BoolFOption<"reflection-latest",
   LangOpts<"ReflectionLatest">, DefaultFalse,
   PosFlag<SetTrue, [], [ClangOption, CC1Option],
