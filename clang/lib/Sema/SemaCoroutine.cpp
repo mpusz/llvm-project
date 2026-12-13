@@ -2322,6 +2322,20 @@ ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
     return ExprError();
   }
 
+  // A constructor or a destructor is never a coroutine ([dcl.fct.def.coroutine]).
+  // Diagnose it here: an implicit or defaulted one, reached through a default
+  // member initializer, has no body whose end would resolve the use.
+  if (isa<CXXConstructorDecl, CXXDestructorDecl>(FD)) {
+    Diag(Loc, diag::err_coroutine_context_not_coroutine) << FD;
+    Diag(Loc, diag::note_coroutine_context_pass_explicitly);
+    if (Param)
+      Diag(BuiltinLoc, diag::note_coroutine_context_default_argument)
+          << Param
+          << dyn_cast<NamedDecl>(Decl::castFromDeclContext(
+                 Param->getDeclContext()));
+    return ExprError();
+  }
+
   // Written in a body: the type is that of promise.context(), known from the
   // function's signature before it is known to be a coroutine.
   if (Ty.isNull()) {

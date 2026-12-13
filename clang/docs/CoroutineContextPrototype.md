@@ -58,7 +58,8 @@ task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.c
   ill-formed. The library form used there is checked where the initializer is
   used, as `std::source_location::current()` reports that place: aggregate
   initialization in a coroutine takes that coroutine's context, and a
-  constructor, which is not a coroutine, is ill-formed.
+  constructor, which is not a coroutine, is ill-formed: a user-provided one,
+  and an implicit or defaulted one (`S s;`, `std::make_unique<S>()`) too.
 
 ## 2. "Stopped" reported by the awaiter (variant B)
 

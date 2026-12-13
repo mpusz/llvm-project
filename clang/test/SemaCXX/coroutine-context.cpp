@@ -128,7 +128,7 @@ task wrong() {
 // function whose own default argument is the builtin. The nested default
 // argument is evaluated at the outermost call site.
 namespace library_form {
-inline ctx_t current_coroutine_context(ctx_t c = __builtin_current_coroutine_context()) { return c; } // expected-note 3 {{in the default argument of parameter 'c' of 'current_coroutine_context', used here}}
+inline ctx_t current_coroutine_context(ctx_t c = __builtin_current_coroutine_context()) { return c; } // expected-note 4 {{in the default argument of parameter 'c' of 'current_coroutine_context', used here}}
 
 task callee(ctx_t = current_coroutine_context());
 
@@ -162,4 +162,9 @@ struct with_constructor {
   with_constructor() {} // expected-error {{'__builtin_current_coroutine_context()' used in 'with_constructor', which is not a coroutine}} \
                         // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
 };
+struct implicit_constructor { // expected-error {{'__builtin_current_coroutine_context()' used in 'implicit_constructor', which is not a coroutine}} \
+                              // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
+  ctx_t c = current_coroutine_context();
+};
+task implicit_constructor_in_coroutine() { implicit_constructor s; (void)s; co_return; } // expected-note {{in implicit default constructor}}
 } // namespace library_form
