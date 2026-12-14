@@ -3621,18 +3621,18 @@ defm entity_proxy_reflection : BoolFOption<"entity-proxy-reflection",
   PosFlag<SetTrue, [], [ClangOption, CC1Option],
           "Enable proposed reflection of entity proxies as described by P3XYZ">,
   NegFlag<SetFalse>>;
-defm diagnostic_display_as : BoolFOption<"diagnostic-display-as",
-  LangOpts<"DiagnosticDisplayAs">, DefaultTrue,
+defm diagnostics_display_as : BoolFOption<"diagnostics-display-as",
+  LangOpts<"DiagnosticsDisplayAs">, DefaultTrue,
   PosFlag<SetTrue>,
   NegFlag<SetFalse, [], [ClangOption, CC1Option],
           "Spell classes in diagnostics as declared, ignoring their "
           "std::meta::display_as annotations (experimental)">>;
-defm diagnostic_explain_trace : BoolFOption<"diagnostic-explain-trace",
-  LangOpts<"DiagnosticExplainTrace">, DefaultFalse,
-  PosFlag<SetTrue, [], [ClangOption, CC1Option],
-          "Print the trace of how constraints were checked also when "
-          "std::meta::explain messages cover every failure (experimental)">,
-  NegFlag<SetFalse>>;
+defm diagnostics_explain : BoolFOption<"diagnostics-explain",
+  LangOpts<"DiagnosticsExplain">, DefaultTrue,
+  PosFlag<SetTrue>,
+  NegFlag<SetFalse, [], [ClangOption, CC1Option],
+          "Diagnose unsatisfied concepts without the messages of their "
+          "std::meta::explain annotations (experimental)">>;
 defm reflection_latest : BoolFOption<"reflection-latest",
   LangOpts<"ReflectionLatest">, DefaultFalse,
   PosFlag<SetTrue, [], [ClangOption, CC1Option],

@@ -7,9 +7,9 @@
 //===----------------------------------------------------------------------===//
 
 // UNSUPPORTED: c++03 || c++11 || c++14 || c++17 || c++20
-// ADDITIONAL_COMPILE_FLAGS: -freflection-latest -fno-diagnostic-display-as -Xclang -verify-ignore-unexpected=note
+// ADDITIONAL_COMPILE_FLAGS: -freflection-latest -fno-diagnostics-display-as -Xclang -verify-ignore-unexpected=note
 
-// -fno-diagnostic-display-as prints classes as they are declared.
+// -fno-diagnostics-display-as prints classes as they are declared.
 
 #include <meta>
 #include <string>

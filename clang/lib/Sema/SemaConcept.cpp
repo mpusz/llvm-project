@@ -1607,7 +1607,8 @@ static SmallVector<std::pair<SourceLocation, std::string>, 2>
 collectExplanations(Sema &S, const RecordRange &Records,
                     bool *Unexplained = nullptr) {
   SmallVector<std::pair<SourceLocation, std::string>, 2> Texts;
-  if (!S.getLangOpts().Reflection || S.isSFINAEContext())
+  if (!S.getLangOpts().Reflection || !S.getLangOpts().DiagnosticsExplain ||
+      S.isSFINAEContext())
     return Texts;
   llvm::SaveAndRestore<SmallVectorImpl<std::pair<SourceLocation, std::string>> *>
       Collect(S.CollectedExplanations, &Texts);
@@ -1630,7 +1631,7 @@ static bool hasInnerExplanation(Sema &S,
 /// Diagnoses each of Records.  Experimental: at the outermost level, the
 /// std::meta::explain messages of the unsatisfied concepts come first, whatever
 /// their depth.  When they cover every failure, they replace the trace of how
-/// the constraints were checked, unless -fdiagnostic-explain-trace asks for it.
+/// the constraints were checked.
 template <typename RecordRange>
 static void diagnoseUnsatisfiedConstraintRecords(Sema &S,
                                                  const RecordRange &Records,
@@ -1644,8 +1645,7 @@ static void diagnoseUnsatisfiedConstraintRecords(Sema &S,
                         [&](const auto &T) { return T == Texts[I]; }))
         S.Diag(Texts[I].first, diag::note_concept_explanation)
             << Texts[I].second;
-    if (!Texts.empty() && !Unexplained &&
-        !S.getLangOpts().DiagnosticExplainTrace)
+    if (!Texts.empty() && !Unexplained)
       return;
   }
   llvm::SaveAndRestore InDiagnosis(S.InConstraintDiagnosis, true);

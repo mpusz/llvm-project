@@ -7421,12 +7421,12 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
                     options::OPT_fno_annotation_attributes);
   Args.addOptInFlag(CmdArgs, options::OPT_fentity_proxy_reflection,
                     options::OPT_fno_entity_proxy_reflection);
-  // -fdiagnostic-display-as is on by default; it only matters with
-  // annotations.
-  Args.addOptOutFlag(CmdArgs, options::OPT_fdiagnostic_display_as,
-                     options::OPT_fno_diagnostic_display_as);
-  Args.addOptInFlag(CmdArgs, options::OPT_fdiagnostic_explain_trace,
-                    options::OPT_fno_diagnostic_explain_trace);
+  // -fdiagnostics-display-as and -fdiagnostics-explain are on by default;
+  // they only matter with annotations.
+  Args.addOptOutFlag(CmdArgs, options::OPT_fdiagnostics_display_as,
+                     options::OPT_fno_diagnostics_display_as);
+  Args.addOptOutFlag(CmdArgs, options::OPT_fdiagnostics_explain,
+                     options::OPT_fno_diagnostics_explain);
   // -freflection-latest is likewise off by default.
   Args.addOptInFlag(CmdArgs, options::OPT_freflection_latest,
                     options::OPT_fno_reflection_latest);

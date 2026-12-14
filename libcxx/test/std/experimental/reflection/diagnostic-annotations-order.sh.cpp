@@ -11,9 +11,9 @@
 // The std::meta::explain message comes first in the notes of a candidate,
 // whatever its depth, and is not repeated.  When explained concepts nest, the
 // innermost one explains.  When the messages cover every failure, they replace
-// the trace of how the constraints were checked; -fdiagnostic-explain-trace
-// prints the trace too, the one without annotations, down to the failed atomic
-// constraint.  A failure that no message covers keeps the trace.
+// the trace of how the constraints were checked.  A failure that no message
+// covers keeps the trace.  -fno-diagnostics-explain gives no messages and the
+// whole trace, as without annotations.
 
 // RUN: not %{cxx} %s %{flags} %{compile_flags} -freflection-latest -fsyntax-only -fno-caret-diagnostics 2> %t.txt
 // RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.txt | grep -q "note: because 'double' is too big"
@@ -24,8 +24,8 @@
 // RUN: grep -q "because 'sizeof(double) > 16' (8 > 16) evaluated to false" %t.txt
 // RUN: not grep -q "outer message" %t.txt
 
-// RUN: not %{cxx} %s %{flags} %{compile_flags} -freflection-latest -fdiagnostic-explain-trace -fsyntax-only -fno-caret-diagnostics 2> %t.trace.txt
-// RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.trace.txt | grep -q "note: because 'double' is too big"
+// RUN: not %{cxx} %s %{flags} %{compile_flags} -freflection-latest -fno-diagnostics-explain -fsyntax-only -fno-caret-diagnostics 2> %t.trace.txt
+// RUN: not grep -q "is too big" %t.trace.txt
 // RUN: grep -q "because 'double' does not satisfy 'Outer'" %t.trace.txt
 // RUN: test $(grep -c "because 'sizeof(double) <= 4' (8 <= 4) evaluated to false" %t.trace.txt) -eq 2
 // RUN: not grep -q "outer message" %t.trace.txt

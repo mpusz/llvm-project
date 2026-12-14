@@ -342,7 +342,7 @@ Sema::Sema(Preprocessor &pp, ASTContext &ctxt, ASTConsumer &consumer,
   // Tell diagnostics how to render things from the AST library.
   Diags.SetArgToStringFn(&FormatASTNodeDiagnosticArgument, &Context);
   if (getLangOpts().Reflection && getLangOpts().AnnotationAttributes &&
-      getLangOpts().DiagnosticDisplayAs)
+      getLangOpts().DiagnosticsDisplayAs)
     Context.DiagnosticPrintingCallbacks = &DisplayAsPrinting;
 
   // This evaluation context exists to ensure that there's always at least one
