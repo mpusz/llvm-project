@@ -16,8 +16,8 @@
 // constraint.  A failure that no message covers keeps the trace.
 
 // RUN: not %{cxx} %s %{flags} %{compile_flags} -freflection-latest -fsyntax-only -fno-caret-diagnostics 2> %t.txt
-// RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.txt | grep -q "note: 'double' is too big"
-// RUN: test $(grep -c "note: 'double' is too big" %t.txt) -eq 2
+// RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.txt | grep -q "note: because 'double' is too big"
+// RUN: test $(grep -c "note: because 'double' is too big" %t.txt) -eq 2
 // RUN: not grep -q "because 'double' does not satisfy 'Outer'" %t.txt
 // RUN: test $(grep -c "because 'sizeof(double) <= 4' (8 <= 4) evaluated to false" %t.txt) -eq 1
 // RUN: grep -q "and 'double' does not satisfy 'Huge'" %t.txt
@@ -25,7 +25,7 @@
 // RUN: not grep -q "outer message" %t.txt
 
 // RUN: not %{cxx} %s %{flags} %{compile_flags} -freflection-latest -fdiagnostic-explain-trace -fsyntax-only -fno-caret-diagnostics 2> %t.trace.txt
-// RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.trace.txt | grep -q "note: 'double' is too big"
+// RUN: grep -A1 "candidate template ignored: constraints not satisfied \[with T = double\]" %t.trace.txt | grep -q "note: because 'double' is too big"
 // RUN: grep -q "because 'double' does not satisfy 'Outer'" %t.trace.txt
 // RUN: test $(grep -c "because 'sizeof(double) <= 4' (8 <= 4) evaluated to false" %t.trace.txt) -eq 2
 // RUN: not grep -q "outer message" %t.trace.txt
