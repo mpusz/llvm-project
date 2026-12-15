@@ -1641,23 +1641,38 @@ std::optional<std::string> Sema::getDisplayAsText(const Type *T) {
   TemplateArgument Arg{QualType(Canon, 0)};
   std::optional<std::string> Text =
       getDiagnosticAnnotationText(RD, "display_as", Arg);
-  // Failing that, an inherited annotation of the nearest public base.  Which
-  // base wins under multiple inheritance is an open question.
-  SmallVector<const CXXRecordDecl *, 8> Queue{RD};
+  // Failing that, an inherited annotation of the nearest public bases,
+  // breadth first.  If the nearest bases that give a text give different
+  // ones, the class is spelled as declared, as an ambiguous name lookup would
+  // leave it.
+  SmallVector<const CXXRecordDecl *, 8> Level{RD};
   llvm::SmallPtrSet<const CXXRecordDecl *, 8> Seen;
-  for (unsigned I = 0; !Text && I < Queue.size(); ++I) {
-    for (const CXXBaseSpecifier &B : Queue[I]->bases()) {
-      if (B.getAccessSpecifier() != AS_public)
-        continue;
-      auto *Base = B.getType()->getAsCXXRecordDecl();
-      if (!Base || !(Base = Base->getDefinition()) || !Seen.insert(Base).second)
-        continue;
-      if ((Text = getDiagnosticAnnotationText(Base, "display_as", Arg,
-                                              /*Inherited=*/true)))
-        break;
-      Queue.push_back(Base);
+  bool Ambiguous = false;
+  while (!Text && !Level.empty()) {
+    SmallVector<const CXXRecordDecl *, 8> Next;
+    for (const CXXRecordDecl *D : Level) {
+      for (const CXXBaseSpecifier &B : D->bases()) {
+        if (B.getAccessSpecifier() != AS_public)
+          continue;
+        auto *Base = B.getType()->getAsCXXRecordDecl();
+        if (!Base || !(Base = Base->getDefinition()) ||
+            !Seen.insert(Base).second)
+          continue;
+        if (std::optional<std::string> BaseText = getDiagnosticAnnotationText(
+                Base, "display_as", Arg, /*Inherited=*/true)) {
+          if (!Text)
+            Text = std::move(BaseText);
+          else if (*Text != *BaseText)
+            Ambiguous = true;
+          continue;
+        }
+        Next.push_back(Base);
+      }
     }
+    Level = std::move(Next);
   }
+  if (Ambiguous)
+    Text.reset();
   DisplayAsCache[Canon] = Text;
   return Text;
 }
