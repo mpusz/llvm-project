@@ -1741,8 +1741,8 @@ def note_expr_evaluates_to : Note<
 
 
 def subst_user_defined_msg : TextSubstitution<
-  "%select{the message|the expression}0 in "
-  "%select{a static assertion|this asm operand}0">;
+  "%select{the message|the expression|the text}0 in "
+  "%select{a static assertion|this asm operand|a diagnostic annotation}0">;
 
 def err_user_defined_msg_invalid : Error<
   "%sub{subst_user_defined_msg}0 must be a string literal or an "
@@ -3118,9 +3118,14 @@ def note_atomic_constraint_evaluated_to_false
 def note_concept_specialization_constraint_evaluated_to_false
     : Note<"%select{and|because}0 %1 evaluated to false">;
 def note_concept_explanation : Note<"because %0">;
-def err_diagnostic_annotation_silenced_instantiation : Error<
-  "%0 is ill-formed; its errors were not shown because it was first "
-  "instantiated to evaluate a diagnostic annotation">;
+def err_diagnostic_annotation_not_function_template : Error<
+  "the operand of a 'std::meta::%0' annotation is not a function template">;
+def err_diagnostic_annotation_failed : Error<
+  "evaluation of %select{the|'%1()' for the}0 'std::meta::%2' annotation of "
+  "%3 failed">;
+def note_diagnostic_annotation_evaluation : Note<
+  "while evaluating %select{the|'%1()' for the}0 'std::meta::%2' annotation "
+  "of %3">;
 def note_single_arg_concept_specialization_constraint_evaluated_to_false : Note<
   "%select{and|because}0 %1 does not satisfy %2">;
 def note_atomic_constraint_evaluated_to_false_elaborated

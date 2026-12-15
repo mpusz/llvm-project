@@ -1239,6 +1239,9 @@ void Sema::ActOnEndOfTranslationUnit() {
   assert(DelayedDiagnostics.getCurrentPool() == nullptr
          && "reached end of translation unit with a pool attached?");
 
+  // Experimental: report a failed diagnostic annotation not reported yet.
+  ReportDiagnosticAnnotationFailures();
+
   // If code completion is enabled, don't perform any end-of-translation-unit
   // work.
   if (PP.isCodeCompletionEnabled())
@@ -1682,6 +1685,13 @@ void Sema::EmitDiagnostic(unsigned DiagID, const DiagnosticBuilder &DB) {
   // eliminated. If it truly cannot be (for example, there is some reentrancy
   // issue I am not seeing yet), then there should at least be a clarifying
   // comment somewhere.
+  // Experimental: a new diagnostic begins, so the one during which a
+  // diagnostic annotation failed is complete: report the failure first.
+  if (!PendingDiagnosticAnnotationFailures.empty() &&
+      !Diags.getDiagnosticIDs()->isNote(DiagID) &&
+      !Diags.getSuppressAllDiagnostics() && !isSFINAEContext())
+    ReportDiagnosticAnnotationFailures();
+
   Diagnostic DiagInfo(&Diags, DB);
   if (std::optional<TemplateDeductionInfo *> Info = isSFINAEContext()) {
     switch (DiagnosticIDs::getDiagnosticSFINAEResponse(DiagInfo.getID())) {

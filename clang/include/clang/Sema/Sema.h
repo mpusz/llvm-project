@@ -5945,7 +5945,11 @@ public:
   void ActOnFinishDelayedCXXMethodDeclaration(Scope *S, Decl *Method);
   void ActOnFinishDelayedMemberInitializers(Decl *Record);
 
-  enum class StringEvaluationContext { StaticAssert = 0, Asm = 1 };
+  enum class StringEvaluationContext {
+    StaticAssert = 0,
+    Asm = 1,
+    DiagnosticAnnotation = 2
+  };
 
   bool EvaluateAsString(Expr *Message, APValue &Result, ASTContext &Ctx,
                         StringEvaluationContext EvalContext,
@@ -5958,14 +5962,25 @@ public:
   /// a std::meta::NAME annotation of D returns when called with ARGS as its
   /// template arguments.  With INHERITED, only an annotation whose second
   /// member is true counts.  Nothing, saying nothing, if there is no such
-  /// annotation, the call is ill-formed or not a constant expression, or the
-  /// text is empty: a broken annotation leaves a diagnostic as it would be
-  /// without it.  The text is only ever used for diagnostics.
+  /// annotation or the text is empty.  The text is only ever used for
+  /// diagnostics.  The function runs while another diagnostic is being
+  /// reported: if the call fails, the program is ill-formed, and the failure
+  /// is kept, with the error it gave, to be reported after that diagnostic
+  /// (ReportDiagnosticAnnotationFailures).
   std::optional<std::string>
   getDiagnosticAnnotationText(const Decl *D, StringRef Name,
                               ArrayRef<TemplateArgument> Args,
                               bool Inherited = false);
   bool InDiagnosticAnnotation = false;
+  /// Experimental: the evaluation for getDiagnosticAnnotationText of the
+  /// function FTD, named by the annotation A of D, with ARGS; SPELLING is set
+  /// to how the function called is spelled.  Nothing if it fails, in which case it has
+  /// reported why, unless nothing says.
+  std::optional<std::string>
+  evaluateDiagnosticAnnotation(const CXX26AnnotationAttr *A,
+                               FunctionTemplateDecl *FTD, const Decl *D,
+                               ArrayRef<TemplateArgument> Args,
+                               std::string &Spelling);
 
   /// Experimental: while non-null, the std::meta::explain messages of the
   /// unsatisfied concepts are collected here instead of being given, so that
@@ -5998,39 +6013,30 @@ public:
   DisplayAsCallbacks DisplayAsPrinting{*this};
   llvm::DenseMap<const Type *, std::optional<std::string>> DisplayAsCache;
 
-  /// The entities whose instantiation gave errors that were dropped because
-  /// it happened while a diagnostic annotation was being evaluated, and the
-  /// annotation functions whose evaluation did so.
-  llvm::SmallPtrSet<const Decl *, 4> SilencedInstantiations;
-  llvm::SmallPtrSet<const Decl *, 4> BrokenDiagnosticAnnotations;
-
-  /// Remembers D among SilencedInstantiations if its instantiation, for a
-  /// diagnostic annotation, gives an error.
-  class SilencedInstantiationRecorder {
-    Sema &S;
-    const Decl *D;
-    std::optional<DiagnosticErrorTrap> Errors;
-
-  public:
-    SilencedInstantiationRecorder(Sema &S, const Decl *D) : S(S), D(D) {
-      if (S.InDiagnosticAnnotation)
-        Errors.emplace(S.Diags);
-    }
-    ~SilencedInstantiationRecorder() {
-      if (Errors && Errors->hasErrorOccurred())
-        S.SilencedInstantiations.insert(D->getCanonicalDecl());
-    }
+  /// Experimental: a failed evaluation of a diagnostic annotation, to be
+  /// reported once no other diagnostic is being reported.
+  struct DiagnosticAnnotationFailure {
+    /// "explain" or "display_as".
+    StringRef Name;
+    /// The declaration that has the annotation.
+    const NamedDecl *Annotated;
+    /// Where the annotation is.
+    SourceLocation Loc;
+    /// The function called, with its template arguments, if one was.
+    std::string Call;
+    /// The first error the evaluation gave, and its notes.
+    SmallVector<StoredDiagnostic, 4> Diagnostics;
   };
+  SmallVector<DiagnosticAnnotationFailure, 1> PendingDiagnosticAnnotationFailures;
+  /// The annotation functions that failed, with their template arguments:
+  /// they are not called again with the same arguments.
+  SmallVector<std::pair<const Decl *, SmallVector<TemplateArgument, 2>>, 2>
+      FailedDiagnosticAnnotations;
+  bool ReportingDiagnosticAnnotationFailures = false;
 
-  /// D is used by the program: if its instantiation gave errors that were
-  /// dropped while a diagnostic annotation was evaluated, the program is
-  /// ill-formed, and nothing else will say so.
-  void DiagnoseSilencedInstantiation(SourceLocation Loc, const NamedDecl *D) {
-    if (SilencedInstantiations.empty() || InDiagnosticAnnotation || !D)
-      return;
-    if (SilencedInstantiations.erase(D->getCanonicalDecl()))
-      Diag(Loc, diag::err_diagnostic_annotation_silenced_instantiation) << D;
-  }
+  /// Experimental: reports the failed evaluations of diagnostic annotations,
+  /// each with the error it gave, unless a diagnostic is being reported.
+  void ReportDiagnosticAnnotationFailures();
 
   Decl *ActOnStaticAssertDeclaration(SourceLocation StaticAssertLoc,
                                      Expr *AssertExpr, Expr *AssertMessageExpr,

@@ -9383,8 +9383,6 @@ static void assignInheritanceModel(Sema &S, CXXRecordDecl *RD) {
 bool Sema::RequireCompleteTypeImpl(SourceLocation Loc, QualType T,
                                    CompleteTypeKind Kind,
                                    TypeDiagnoser *Diagnoser) {
-  if (!SilencedInstantiations.empty())
-    DiagnoseSilencedInstantiation(Loc, T->getAsCXXRecordDecl());
   // FIXME: Add this assertion to make sure we always get instantiation points.
   //  assert(!Loc.isInvalid() && "Invalid location in RequireCompleteType");
   // FIXME: Add this assertion to help us flush out problems with

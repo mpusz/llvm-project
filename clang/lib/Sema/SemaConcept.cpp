@@ -1408,6 +1408,33 @@ static bool isStdMetaClass(const CXXRecordDecl *RD, StringRef Name) {
   return Scopes.size() == 2 && Scopes[0] == "meta" && Scopes[1] == "std";
 }
 
+namespace {
+/// Experimental: keeps, while a diagnostic annotation is evaluated, the first
+/// error the evaluation gives and its notes, to be reported again later.
+/// The errors after the first one mostly follow from it, as when a constant
+/// evaluation fails because the function's body was ill-formed.
+class AnnotationDiagnosticKeeper final : public DiagnosticConsumer {
+  SmallVectorImpl<StoredDiagnostic> &Kept;
+  bool KeepNotes = false;
+
+public:
+  explicit AnnotationDiagnosticKeeper(SmallVectorImpl<StoredDiagnostic> &Kept)
+      : Kept(Kept) {}
+  void HandleDiagnostic(DiagnosticsEngine::Level Level,
+                        const Diagnostic &Info) override {
+    DiagnosticConsumer::HandleDiagnostic(Level, Info);
+    if (Level == DiagnosticsEngine::Note
+            ? !KeepNotes
+            : (!Kept.empty() || Level < DiagnosticsEngine::Error)) {
+      KeepNotes = false;
+      return;
+    }
+    KeepNotes = true;
+    Kept.emplace_back(Level, Info);
+  }
+};
+} // namespace
+
 std::optional<std::string>
 Sema::getDiagnosticAnnotationText(const Decl *D, StringRef Name,
                                   ArrayRef<TemplateArgument> Args,
@@ -1431,120 +1458,171 @@ Sema::getDiagnosticAnnotationText(const Decl *D, StringRef Name,
                       V.getStructField(1).getInt().isZero()))
       continue;
     const APValue &R = V.getStructField(0);
-    if (!R.isReflection() || R.getReflectionKind() != ReflectionKind::Template)
+    if (!R.isReflection())
       continue;
-    auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(
-        R.getReflectedTemplate().getAsTemplateDecl());
-    if (!FTD)
+    FunctionTemplateDecl *FTD = nullptr;
+    if (R.getReflectionKind() == ReflectionKind::Template)
+      FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+          R.getReflectedTemplate().getAsTemplateDecl());
+    const Decl *Key = FTD ? static_cast<const Decl *>(FTD) : D;
+
+    // A function that failed is not called again with the same arguments:
+    // its failed instantiation would otherwise be used as if it had
+    // succeeded.
+    if (llvm::any_of(FailedDiagnosticAnnotations, [&](const auto &F) {
+          return F.first == Key && F.second.size() == Args.size() &&
+                 llvm::all_of(llvm::zip(F.second, Args), [](const auto &P) {
+                   return std::get<0>(P).structurallyEquals(std::get<1>(P));
+                 });
+        }))
       continue;
 
-    // The evaluation runs while another diagnostic is being reported: drop
-    // whatever it reports, and ignore the annotation if that is an error.
-    llvm::SaveAndRestore InAnnotation(InDiagnosticAnnotation, true);
-    bool PrevSuppress = Diags.getSuppressAllDiagnostics();
-    Diags.setSuppressAllDiagnostics(true);
-    DiagnosticErrorTrap Errors(Diags);
-    auto Restore = llvm::make_scope_exit(
-        [&] { Diags.setSuppressAllDiagnostics(PrevSuppress); });
-    SFINAETrap Trap(*this);
-    EnterExpressionEvaluationContext Ctx(
-        *this, ExpressionEvaluationContext::ConstantEvaluated);
-
-    SourceLocation Loc = D->getLocation();
-    TemplateArgumentListInfo TAL(Loc, Loc);
-    for (const TemplateArgument &TA : Args) {
-      if (TA.getKind() == TemplateArgument::Pack) {
-        for (const TemplateArgument &E : TA.pack_elements())
-          TAL.addArgument(getTrivialTemplateArgumentLoc(E, QualType(), Loc));
-      } else {
-        TAL.addArgument(getTrivialTemplateArgumentLoc(TA, QualType(), Loc));
-      }
+    DiagnosticAnnotationFailure Failure{Name, dyn_cast<NamedDecl>(D),
+                                        A->getLocation(), "", {}};
+    std::optional<std::string> Text;
+    bool Failed;
+    {
+      // The evaluation runs while another diagnostic is being reported: keep
+      // what it reports instead, to be reported after that one.
+      llvm::SaveAndRestore InAnnotation(InDiagnosticAnnotation, true);
+      llvm::SaveAndRestore ContextDepth(LastEmittedCodeSynthesisContextDepth);
+      AnnotationDiagnosticKeeper Keeper(Failure.Diagnostics);
+      DiagnosticConsumer *PrevClient = Diags.getClient();
+      std::unique_ptr<DiagnosticConsumer> OwnedClient = Diags.takeClient();
+      bool PrevSuppress = Diags.getSuppressAllDiagnostics();
+      bool PrevIgnored = Diags.isLastDiagnosticIgnored();
+      Diags.setClient(&Keeper, /*ShouldOwnClient=*/false);
+      Diags.setSuppressAllDiagnostics(false);
+      auto Restore = llvm::make_scope_exit([&] {
+        Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
+        if (OwnedClient)
+          Diags.setClient(OwnedClient.release(), /*ShouldOwnClient=*/true);
+        Diags.setSuppressAllDiagnostics(PrevSuppress);
+        Diags.setLastDiagnosticIgnored(PrevIgnored);
+      });
+      DiagnosticErrorTrap Errors(Diags);
+      Text = evaluateDiagnosticAnnotation(A, FTD, D, Args, Failure.Call);
+      Failed = !Text || Errors.hasErrorOccurred();
     }
-    LookupResult LR(*this, FTD->getDeclName(), Loc, LookupOrdinaryName);
-    LR.addDecl(FTD);
-    LR.resolveKind();
-    CXXScopeSpec SS;
-    ExprResult Fn = BuildTemplateIdExpr(SS, SourceLocation(), LR,
-                                        /*RequiresADL=*/false, &TAL);
-    if (Fn.isInvalid() || Trap.hasErrorOccurred() || Errors.hasErrorOccurred())
-      continue;
-    ExprResult Call = BuildCallExpr(nullptr, Fn.get(), Loc, {}, Loc);
-    if (Call.isInvalid() || Call.get()->isTypeDependent() ||
-        Call.get()->isValueDependent())
-      continue;
-    // A function found ill-formed stays ignored: its failed instantiation
-    // would otherwise be used as if it had succeeded.
-    const FunctionDecl *Callee = nullptr;
-    if (auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit()))
-      if ((Callee = CE->getDirectCallee()))
-        Callee = Callee->getCanonicalDecl();
-    if (Trap.hasErrorOccurred() || Errors.hasErrorOccurred()) {
-      if (Callee)
-        BrokenDiagnosticAnnotations.insert(Callee);
-      continue;
-    }
-    if (Callee && (BrokenDiagnosticAnnotations.contains(Callee) ||
-                   SilencedInstantiations.contains(Callee)))
-      continue;
-
-    auto Evaluate = [&]() -> std::optional<std::string> {
-      // Let std::define_static_string turn whatever range of char the
-      // function gave into a string with static storage, and read that.
-      NamespaceDecl *Std = getStdNamespace();
-      if (!Std)
-        return std::nullopt;
-      LookupResult DSS(*this,
-                       &PP.getIdentifierTable().get("define_static_string"),
-                       Loc, LookupOrdinaryName);
-      if (!LookupQualifiedName(DSS, Std) || DSS.empty())
-        return std::nullopt;
-      ExprResult DSSFn = BuildDeclarationNameExpr(CXXScopeSpec(), DSS,
-                                                  /*NeedsADL=*/false);
-      if (DSSFn.isInvalid())
-        return std::nullopt;
-      Expr *CallArg = Call.get();
-      ExprResult Str = BuildCallExpr(nullptr, DSSFn.get(), Loc, CallArg, Loc);
-      if (Str.isInvalid() || Trap.hasErrorOccurred() ||
-          Errors.hasErrorOccurred())
-        return std::nullopt;
-      // Read it through a std::string_view, as a static_assert message.
-      LookupResult SV(*this, &PP.getIdentifierTable().get("string_view"), Loc,
-                      LookupOrdinaryName);
-      if (!LookupQualifiedName(SV, Std) || !SV.isSingleResult())
-        return std::nullopt;
-      auto *SVDecl = dyn_cast<TypeDecl>(SV.getFoundDecl());
-      if (!SVDecl)
-        return std::nullopt;
-      QualType SVType = Context.getTypeDeclType(SVDecl);
-      Expr *StrArg = Str.get();
-      ExprResult View = BuildCXXTypeConstructExpr(
-          Context.getTrivialTypeSourceInfo(SVType, Loc), Loc, StrArg, Loc,
-          /*ListInitialization=*/false);
-      if (View.isInvalid() || Trap.hasErrorOccurred() ||
-          Errors.hasErrorOccurred())
-        return std::nullopt;
-      View = ActOnFinishFullExpr(View.get(), Loc, /*DiscardedValue=*/false,
-                                 /*IsConstexpr=*/true);
-      if (View.isInvalid() || Errors.hasErrorOccurred())
-        return std::nullopt;
-      std::string Text;
-      if (!EvaluateAsString(View.get(), Text, Context,
-                            StringEvaluationContext::StaticAssert,
-                            /*ErrorOnInvalidMessage=*/true) ||
-          Text.empty())
-        return std::nullopt;
-      return Text;
-    };
-    std::optional<std::string> Text = Evaluate();
-    if (Trap.hasErrorOccurred() || Errors.hasErrorOccurred()) {
-      if (Callee)
-        BrokenDiagnosticAnnotations.insert(Callee);
-      continue;
-    }
-    if (Text)
-      return Text;
+    if (!Failed)
+      return Text->empty() ? std::nullopt : std::move(Text);
+    FailedDiagnosticAnnotations.emplace_back(
+        Key, SmallVector<TemplateArgument, 2>(Args.begin(), Args.end()));
+    PendingDiagnosticAnnotationFailures.push_back(std::move(Failure));
   }
   return std::nullopt;
+}
+
+std::optional<std::string>
+Sema::evaluateDiagnosticAnnotation(const CXX26AnnotationAttr *A,
+                                   FunctionTemplateDecl *FTD, const Decl *D,
+                                   ArrayRef<TemplateArgument> Args,
+                                   std::string &Spelling) {
+  StringRef Name =
+      A->getArg()->getType()->getAsCXXRecordDecl()->getName();
+  if (!FTD) {
+    Diag(A->getLocation(), diag::err_diagnostic_annotation_not_function_template)
+        << Name;
+    return std::nullopt;
+  }
+  EnterExpressionEvaluationContext Ctx(
+      *this, ExpressionEvaluationContext::ConstantEvaluated);
+
+  SourceLocation Loc = D->getLocation();
+  TemplateArgumentListInfo TAL(Loc, Loc);
+  for (const TemplateArgument &TA : Args) {
+    if (TA.getKind() == TemplateArgument::Pack) {
+      for (const TemplateArgument &E : TA.pack_elements())
+        TAL.addArgument(getTrivialTemplateArgumentLoc(E, QualType(), Loc));
+    } else {
+      TAL.addArgument(getTrivialTemplateArgumentLoc(TA, QualType(), Loc));
+    }
+  }
+  {
+    llvm::raw_string_ostream OS(Spelling);
+    FTD->printName(OS, getPrintingPolicy());
+    printTemplateArgumentList(OS, TAL.arguments(), getPrintingPolicy());
+  }
+  LookupResult LR(*this, FTD->getDeclName(), Loc, LookupOrdinaryName);
+  LR.addDecl(FTD);
+  LR.resolveKind();
+  CXXScopeSpec SS;
+  ExprResult Fn = BuildTemplateIdExpr(SS, SourceLocation(), LR,
+                                      /*RequiresADL=*/false, &TAL);
+  if (Fn.isInvalid())
+    return std::nullopt;
+  ExprResult Call = BuildCallExpr(nullptr, Fn.get(), Loc, {}, Loc);
+  if (Call.isInvalid() || Call.get()->containsErrors() ||
+      Call.get()->isTypeDependent() || Call.get()->isValueDependent())
+    return std::nullopt;
+
+  // Let std::define_static_string turn whatever range of char the function
+  // gave into a string with static storage, and read that.
+  NamespaceDecl *Std = getStdNamespace();
+  if (!Std)
+    return std::nullopt;
+  LookupResult DSS(*this, &PP.getIdentifierTable().get("define_static_string"),
+                   Loc, LookupOrdinaryName);
+  if (!LookupQualifiedName(DSS, Std) || DSS.empty())
+    return std::nullopt;
+  ExprResult DSSFn =
+      BuildDeclarationNameExpr(CXXScopeSpec(), DSS, /*NeedsADL=*/false);
+  if (DSSFn.isInvalid())
+    return std::nullopt;
+  Expr *CallArg = Call.get();
+  ExprResult Str = BuildCallExpr(nullptr, DSSFn.get(), Loc, CallArg, Loc);
+  if (Str.isInvalid() || Str.get()->containsErrors())
+    return std::nullopt;
+  // Read it through a std::string_view, as a static_assert message.
+  LookupResult SV(*this, &PP.getIdentifierTable().get("string_view"), Loc,
+                  LookupOrdinaryName);
+  if (!LookupQualifiedName(SV, Std) || !SV.isSingleResult())
+    return std::nullopt;
+  auto *SVDecl = dyn_cast<TypeDecl>(SV.getFoundDecl());
+  if (!SVDecl)
+    return std::nullopt;
+  QualType SVType = Context.getTypeDeclType(SVDecl);
+  Expr *StrArg = Str.get();
+  ExprResult View = BuildCXXTypeConstructExpr(
+      Context.getTrivialTypeSourceInfo(SVType, Loc), Loc, StrArg, Loc,
+      /*ListInitialization=*/false);
+  if (View.isInvalid() || View.get()->containsErrors())
+    return std::nullopt;
+  View = ActOnFinishFullExpr(View.get(), Loc, /*DiscardedValue=*/false,
+                             /*IsConstexpr=*/true);
+  if (View.isInvalid() || View.get()->containsErrors() ||
+      View.get()->isTypeDependent() || View.get()->isValueDependent())
+    return std::nullopt;
+  std::string Text;
+  if (!EvaluateAsString(View.get(), Text, Context,
+                        StringEvaluationContext::DiagnosticAnnotation,
+                        /*ErrorOnInvalidMessage=*/true))
+    return std::nullopt;
+  return Text;
+}
+
+void Sema::ReportDiagnosticAnnotationFailures() {
+  if (PendingDiagnosticAnnotationFailures.empty() || InDiagnosticAnnotation ||
+      ReportingDiagnosticAnnotationFailures)
+    return;
+  llvm::SaveAndRestore Guard(ReportingDiagnosticAnnotationFailures, true);
+  SmallVector<DiagnosticAnnotationFailure, 1> Failures =
+      std::move(PendingDiagnosticAnnotationFailures);
+  PendingDiagnosticAnnotationFailures.clear();
+  for (const DiagnosticAnnotationFailure &F : Failures) {
+    // The error the evaluation gave, as it gave it, if it gave one; it was
+    // counted then.
+    for (const StoredDiagnostic &SD : F.Diagnostics)
+      Diags.Report(SD);
+    if (F.Diagnostics.empty()) {
+      Diag(F.Loc, diag::err_diagnostic_annotation_failed)
+          << !F.Call.empty() << F.Call << F.Name << F.Annotated;
+    } else {
+      Diags.setLastDiagnosticIgnored(false);
+      Diag(F.Loc, diag::note_diagnostic_annotation_evaluation)
+          << !F.Call.empty() << F.Call << F.Name << F.Annotated;
+    }
+  }
 }
 
 std::optional<std::string> Sema::getDisplayAsText(const Type *T) {
