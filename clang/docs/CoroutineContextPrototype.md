@@ -33,8 +33,9 @@ task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.c
 - **It is ill-formed:**
   - outside any function (a namespace-scope initializer or a default member
     initializer);
-  - in a function that is not a coroutine, a lambda inside a coroutine
-    included. Diagnostic: "must take the context as a parameter and pass it on";
+  - in a function that is not a coroutine, a lambda without a capture-default
+    (`[]`, `[x]`) inside a coroutine included. Diagnostic: "must take the
+    context as a parameter and pass it on";
   - where the promise has no member `context()`;
   - where `context()` does not convert to the parameter's type.
 - **The library form.** Users are not meant to write the builtin. As with
@@ -50,6 +51,36 @@ task<int> caller() { co_return co_await leaf(1); }  // ctx is caller's promise.c
 
   The nested default argument is evaluated at the outermost call site
   (CWG2631), and a misuse is diagnosed there, at the call the user wrote.
+- **Lambdas with a capture-default.** A lambda with `[=]` or `[&]` that is not
+  itself a coroutine takes the context of the enclosing coroutine, as it would
+  take `this`:
+
+  ```cpp
+  task<int> total(std::span<const int> ids, frame_context = current_coroutine_context()) {
+    auto prices = co_await when_all(ids | std::views::transform([=](int id) { return price(id); })
+                                        | std::ranges::to<std::vector>());
+    // ...
+  }
+  ```
+
+  The context is captured by copy, also with `[&]`, in an implicit
+  init-capture, as if the lambda had
+  `[=, __coroutine_context = __builtin_current_coroutine_context()]`. The
+  initializer is evaluated where the lambda is defined, so it is a use in the
+  enclosing function: in an enclosing coroutine it is that coroutine's
+  `promise.context()`; in an enclosing lambda with a capture-default it is
+  that lambda's capture; anywhere else it is diagnosed as above. The capture is
+  made only if the body uses the context, so a lambda that does not use it does
+  not grow. A lambda that is itself a coroutine uses its own promise. The
+  decision is made at the end of the lambda's body, where it is known whether
+  the lambda is a coroutine.
+
+  A generic lambda's captures are fixed where it is defined, but a call such as
+  `price(x)` with a dependent argument is resolved only in an instantiation.
+  The prototype therefore captures the context in a generic lambda whose body
+  has a use, a call that is not resolved yet, or a default argument that is a
+  use. An instantiation that needs the context when none was captured is
+  diagnosed.
 - **Templates:** checked in each instantiation.
 - **Unevaluated operands** (`decltype`, `sizeof`, `noexcept`, `requires`):
   nothing is evaluated, and no coroutine is needed, also through the nested
@@ -112,12 +143,15 @@ struct awaiter {
    call site by `promise.context()`"? Or should the expression have a type of
    its own, for example a deduced type?
 2. **Which coroutine is "enclosing".** The prototype takes the innermost
-   function, so a lambda inside a coroutine is not the coroutine. The builtin
-   written in a default member initializer or a namespace-scope initializer is
-   ill-formed. The library form in a default member initializer is checked
-   where it is used (see above). A
-   lambda that is itself a coroutine uses its own promise. Is that the intended
-   rule?
+   function. A lambda that is itself a coroutine uses its own promise. A lambda
+   with a capture-default that is not a coroutine captures the context of the
+   enclosing coroutine (see above); one without a capture-default is
+   ill-formed. The builtin written in a default member initializer or a
+   namespace-scope initializer is ill-formed. The library form in a default
+   member initializer is checked where it is used (see above). Is that the
+   intended rule? The capture is a new kind of implicit capture: the wording
+   would have to add it next to `this` in [expr.prim.lambda.capture], and to
+   say when a generic lambda captures it.
 3. **Nested default arguments.** The library form above (a function whose own
    default argument is the builtin, used as a default argument) works and is
    tested: the builtin is resolved, and diagnosed, at the outermost call. The

@@ -95,6 +95,7 @@ struct with_member {
 task lambda_inside() {
   auto l = [] { return callee(); }; // expected-error {{which is not a coroutine}}
                                     // expected-note@-1 {{must take the context as a parameter}}
+                                    // expected-note@-2 {{a lambda with a capture-default ('[=]' or '[&]') takes the context of the enclosing coroutine}}
                                     // expected-note@#callee {{in the default argument of parameter 'c' of 'callee', used here}}
   co_await l();
 }
@@ -104,6 +105,91 @@ template <typename T> task plain_tmpl(T) {
                    // expected-note@-1 {{must take the context as a parameter}}
                    // expected-note@#callee {{in the default argument of parameter 'c' of 'callee', used here}}
 }
+
+// --- lambdas: a lambda with a capture-default that is not a coroutine takes
+// the context of the enclosing coroutine, as it would take 'this' ---
+
+namespace lambdas {
+template <typename T> task tcallee(T, ctx_t c = __builtin_current_coroutine_context());
+
+task by_copy() {
+  auto l = [=] { return callee(); };
+  static_assert(sizeof(l) == sizeof(ctx_t)); // captured once
+  co_await l();
+}
+task by_ref() {
+  int x = 0;
+  auto l = [&] { (void)x; return callee(); }; // the context is still a copy
+  co_await l();
+}
+task direct() {
+  auto l = [=] { return __builtin_current_coroutine_context(); };
+  static_assert(__is_same(decltype(l()), ctx_t));
+  co_return;
+}
+task several_uses() {
+  auto l = [=] { (void)callee(); (void)converting(); return by_ref(); };
+  static_assert(sizeof(l) == sizeof(ctx_t));
+  co_await l();
+}
+task nested() {
+  auto l = [=] { return [&] { return callee(); }(); };
+  co_await l();
+}
+task not_used() {
+  auto l = [=] { return 1; };
+  static_assert(sizeof(l) == 1); // nothing captured
+  co_return;
+}
+task own_promise() {
+  auto l = [=]() -> task { co_await callee(); }; // a coroutine: its own context
+  static_assert(sizeof(l) == 1);
+  co_await l();
+}
+task generic() {
+  auto l = [=](auto x) { (void)x; return callee(); };
+  co_await l(1);
+  auto g = [=](auto x) { return tcallee(x); }; // the call is resolved later
+  static_assert(sizeof(g) == sizeof(ctx_t));
+  co_await g(1);
+  co_await g(2.0);
+  auto d = [=](auto) { return __builtin_current_coroutine_context(); };
+  static_assert(__is_same(decltype(d(1)), ctx_t));
+  auto n = [=](auto x) { return x; }; // no call: nothing captured
+  static_assert(sizeof(n) == 1);
+}
+template <typename T> task in_template(T t) {
+  auto l = [=] { return callee(); };
+  co_await l();
+  auto g = [&](auto x) { return tcallee(x + t); };
+  co_await g(1);
+}
+template task in_template(int);
+
+// The enclosing function is not a coroutine.
+task not_coroutine() {
+  auto l = [=] { return callee(); }; // expected-error {{used in 'not_coroutine', which is not a coroutine}}
+                                     // expected-note@-1 {{must take the context as a parameter}}
+  return l();
+}
+// Its promise has no context().
+no_context_task no_context() {
+  auto l = [=] { return callee(); }; // expected-error {{requires the promise type}}
+  (void)l;
+  co_return;
+}
+// An explicit capture list has no capture-default.
+task explicit_list() {
+  int x = 0;
+  auto l = [x] { (void)x; return callee(); }; // expected-error {{used in 'operator()', which is not a coroutine}}
+                                              // expected-note@-1 {{must take the context as a parameter}}
+                                              // expected-note@-2 {{a lambda with a capture-default}}
+                                              // expected-note@#callee {{in the default argument of parameter 'c' of 'callee', used here}}
+  auto ok = [x, ctx = __builtin_current_coroutine_context()] { (void)x; return callee(ctx); };
+  co_await ok();
+  (void)l;
+}
+} // namespace lambdas
 
 // --- ill-formed: the promise has no context() ---
 
@@ -138,7 +224,8 @@ task wrapper() { return callee(); }   // expected-error {{'__builtin_current_cor
                                       // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
 task lambda_in_coroutine() {
   auto l = [] { return callee(); };   // expected-error {{'__builtin_current_coroutine_context()' used in 'operator()', which is not a coroutine}} \
-                                      // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}}
+                                      // expected-note {{a function that is not a coroutine must take the context as a parameter and pass it on}} \
+                                      // expected-note {{a lambda with a capture-default}}
   (void)l;
   co_return;
 }

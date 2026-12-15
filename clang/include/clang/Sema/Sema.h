@@ -3391,7 +3391,12 @@ public:
   /// Resolves the uses of __builtin_current_coroutine_context() in a function
   /// whose body is complete.
   void ResolveCoroutineContextUses(FunctionDecl *FD,
-                                   sema::FunctionScopeInfo *FSI);
+                                   sema::FunctionScopeInfo *FSI, Stmt *Body);
+  /// Resolves them in a lambda with a capture-default that is not a coroutine:
+  /// it captures the context of the enclosing coroutine.
+  void ResolveCoroutineContextUsesInLambda(
+      CXXMethodDecl *CallOp, sema::LambdaScopeInfo *LSI,
+      ArrayRef<CoroutineContextExpr *> Uses, Stmt *Body);
 
   // As a clang extension, enforces that a non-coroutine function must be marked
   // with [[clang::coro_wrapper]] if it returns a type marked with

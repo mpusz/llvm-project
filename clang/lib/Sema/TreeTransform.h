@@ -16864,7 +16864,10 @@ TreeTransform<Derived>::SkipLambdaBody(LambdaExpr *E, Stmt *S) {
       continue;
 
     assert(C->capturesVariable() && "unexpected kind of lambda capture");
-    assert(!E->isInitCapture(C) && "implicit init-capture?");
+    // The only implicit init-capture is the coroutine context a lambda with a
+    // capture-default takes (prototype); it is captured again with the body.
+    if (E->isInitCapture(C))
+      continue;
 
     // Transform the captured variable.
     VarDecl *CapturedVar = cast_or_null<VarDecl>(

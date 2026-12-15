@@ -16,6 +16,7 @@
 #include "CoroutineStmtBuilder.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/IgnoreExpr.h"
@@ -2255,6 +2256,105 @@ ClassTemplateDecl *Sema::lookupCoroutineTraits(SourceLocation KwLoc,
 // no context(): a context that cannot be found must not compile.
 //===----------------------------------------------------------------------===//
 
+/// The type of promise.context() of \p FD, known from its signature before FD
+/// is known to be a coroutine: DependentTy in a template; null if FD has no
+/// promise type, then \p PromiseTypeOut is null too, or if the promise has no
+/// context().
+static QualType lookupContextType(Sema &S, FunctionDecl *FD,
+                                  SourceLocation Loc,
+                                  QualType *PromiseTypeOut = nullptr) {
+  if (PromiseTypeOut)
+    *PromiseTypeOut = QualType();
+  // A constructor or a destructor is never a coroutine, and a deduced return
+  // type is never that of one.
+  if (isa<CXXConstructorDecl, CXXDestructorDecl>(FD))
+    return QualType();
+  bool IsThisDependent = false;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(FD))
+    IsThisDependent = MD->isImplicitObjectMemberFunction() &&
+                      MD->getThisType()->isDependentType();
+  if (FD->getType()->isDependentType() || IsThisDependent)
+    return S.Context.DependentTy;
+  if (FD->getReturnType()->isUndeducedType())
+    return QualType();
+  QualType PromiseType;
+  {
+    Sema::TentativeAnalysisScope Trap(S);
+    PromiseType = lookupPromiseType(S, FD, Loc);
+  }
+  if (PromiseTypeOut)
+    *PromiseTypeOut = PromiseType;
+  if (PromiseType.isNull())
+    return QualType();
+  ExprResult Call;
+  {
+    EnterExpressionEvaluationContext Eval(
+        S, Sema::ExpressionEvaluationContext::Unevaluated);
+    Sema::TentativeAnalysisScope Trap(S);
+    auto *Promise = new (S.Context) OpaqueValueExpr(Loc, PromiseType, VK_LValue);
+    Call = buildMemberCall(S, Promise, Loc, "context", {});
+  }
+  if (Call.isInvalid())
+    return QualType();
+  return Call.get()->getType().getNonReferenceType().getUnqualifiedType();
+}
+
+/// A lambda with a capture-default ('[=]' or '[&]') that is not a coroutine
+/// takes the context of the enclosing coroutine, as it would take 'this'.
+static bool isLambdaWithCaptureDefault(const FunctionDecl *FD) {
+  return FD && isLambdaCallOperator(FD) &&
+         cast<CXXMethodDecl>(FD)->getParent()->getLambdaCaptureDefault() !=
+             LCD_None;
+}
+
+/// The function, or the lambda's call operator, in which a lambda is defined.
+static FunctionDecl *enclosingFunctionOfLambda(CXXMethodDecl *CallOp) {
+  DeclContext *DC = CallOp->getParent()->getDeclContext();
+  return dyn_cast_if_present<FunctionDecl>(
+      DC->getEnclosingNonExpansionStatementContext());
+}
+
+/// The type of the context the lambda takes: that of the nearest enclosing
+/// function whose promise has context(), reached through lambdas with a
+/// capture-default. Null if there is none.
+static QualType enclosingContextType(Sema &S, CXXMethodDecl *CallOp,
+                                     SourceLocation Loc) {
+  for (FunctionDecl *D = enclosingFunctionOfLambda(CallOp); D;) {
+    QualType T = lookupContextType(S, D, Loc);
+    if (!T.isNull())
+      return T;
+    if (!isLambdaWithCaptureDefault(D))
+      return QualType();
+    D = enclosingFunctionOfLambda(cast<CXXMethodDecl>(D));
+  }
+  return QualType();
+}
+
+namespace {
+/// Finds what may use the context in an instantiation of a generic lambda: a
+/// use, a default argument that is one, or a call not resolved yet.
+struct PotentialContextUseFinder : DynamicRecursiveASTVisitor {
+  bool Found = false;
+  PotentialContextUseFinder() { ShouldVisitLambdaBody = true; }
+  bool VisitCoroutineContextExpr(CoroutineContextExpr *) override {
+    Found = true;
+    return false;
+  }
+  bool VisitCXXDefaultArgExpr(CXXDefaultArgExpr *E) override {
+    if (Expr *D = E->getExpr())
+      TraverseStmt(D);
+    return !Found;
+  }
+  bool VisitExpr(Expr *E) override {
+    if (isa<CallExpr, CXXUnresolvedConstructExpr, CXXConstructExpr,
+            ParenListExpr, InitListExpr, CXXParenListInitExpr>(E) &&
+        E->isInstantiationDependent())
+      Found = true;
+    return !Found;
+  }
+};
+} // namespace
+
 ExprResult Sema::ActOnCoroutineContextExpr(SourceLocation BuiltinLoc,
                                            SourceLocation RParenLoc) {
   return BuildCoroutineContextExpr(BuiltinLoc, RParenLoc, QualType(),
@@ -2337,39 +2437,24 @@ ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
   }
 
   // Written in a body: the type is that of promise.context(), known from the
-  // function's signature before it is known to be a coroutine.
+  // function's signature before it is known to be a coroutine. In a lambda
+  // with a capture-default that is not a coroutine, it is the type of the
+  // context it takes from the enclosing coroutine.
   if (Ty.isNull()) {
-    bool IsThisDependent = false;
-    if (const auto *MD = dyn_cast<CXXMethodDecl>(FD))
-      IsThisDependent = MD->isImplicitObjectMemberFunction() &&
-                        MD->getThisType()->isDependentType();
-    if (FD->getType()->isDependentType() || IsThisDependent) {
-      Ty = Context.DependentTy;
-    } else {
-      QualType PromiseType;
-      {
-        TentativeAnalysisScope Trap(*this);
-        PromiseType = lookupPromiseType(*this, FD, Loc);
-      }
+    QualType PromiseType;
+    Ty = lookupContextType(*this, FD, Loc, &PromiseType);
+    if (Ty.isNull() && isLambdaWithCaptureDefault(FD))
+      Ty = enclosingContextType(*this, cast<CXXMethodDecl>(FD), Loc);
+    if (Ty.isNull()) {
       if (PromiseType.isNull()) {
         Diag(Loc, diag::err_coroutine_context_not_coroutine) << FD;
         Diag(Loc, diag::note_coroutine_context_pass_explicitly);
-        return ExprError();
-      }
-      ExprResult Call;
-      {
-        EnterExpressionEvaluationContext Eval(
-            *this, ExpressionEvaluationContext::Unevaluated);
-        TentativeAnalysisScope Trap(*this);
-        auto *Promise =
-            new (Context) OpaqueValueExpr(Loc, PromiseType, VK_LValue);
-        Call = buildMemberCall(*this, Promise, Loc, "context", {});
-      }
-      if (Call.isInvalid()) {
+        if (isLambdaCallOperator(FD))
+          Diag(Loc, diag::note_coroutine_context_capture_default);
+      } else {
         Diag(Loc, diag::err_coroutine_context_no_member) << PromiseType;
-        return ExprError();
       }
-      Ty = Call.get()->getType().getNonReferenceType().getUnqualifiedType();
+      return ExprError();
     }
   }
 
@@ -2380,10 +2465,129 @@ ExprResult Sema::BuildCoroutineContextExpr(SourceLocation BuiltinLoc,
   return E;
 }
 
+/// A lambda with a capture-default that is not a coroutine takes the context
+/// of the enclosing coroutine in an implicit init-capture, initialized where
+/// the lambda is defined:
+///
+///   [=](int id) { return price(id); }
+///   // as if: [=, __coroutine_context = __builtin_current_coroutine_context()]
+///
+/// The initializer is a use of the enclosing function: the enclosing coroutine
+/// resolves it at the end of its body, an enclosing lambda with a
+/// capture-default by a capture of its own, anything else diagnoses it.
+void Sema::ResolveCoroutineContextUsesInLambda(
+    CXXMethodDecl *CallOp, sema::LambdaScopeInfo *LSI,
+    ArrayRef<CoroutineContextExpr *> Uses, Stmt *Body) {
+  // In a template, the captures are found again in each instantiation.
+  if (LSI->Lambda && LSI->Lambda->isDependentContext())
+    return;
+
+  // An instantiation of the call operator of a generic lambda: its closure
+  // type, and the captures, are complete.
+  bool CanCapture = !CallOp->isFunctionTemplateSpecialization() &&
+                    FunctionScopes.size() >= 2 && FunctionScopes.back() == LSI;
+  sema::FunctionScopeInfo *Enclosing =
+      CanCapture ? FunctionScopes[FunctionScopes.size() - 2] : nullptr;
+  if (Enclosing && (isa<sema::BlockScopeInfo, sema::CapturedRegionScopeInfo>(
+                        Enclosing) ||
+                    !enclosingFunctionOfLambda(CallOp)))
+    CanCapture = false;
+
+  IdentifierInfo *Id = &Context.Idents.get("__coroutine_context");
+  auto FindOrCapture = [&](QualType UseType, SourceLocation Loc) -> VarDecl * {
+    for (const sema::Capture &C : LSI->Captures)
+      if (C.isVariableCapture())
+        if (auto *V = dyn_cast<VarDecl>(C.getVariable());
+            V && V->isInitCapture() && V->isImplicit() &&
+            V->getIdentifier() == Id)
+          return V;
+    if (!CanCapture)
+      return nullptr;
+    // The context keeps the type the enclosing coroutine gives it; each use
+    // converts it, as a use in that coroutine would.
+    QualType T = enclosingContextType(*this, CallOp, Loc);
+    if (T.isNull() || T->isDependentType())
+      T = UseType;
+    auto *Init = new (Context) CoroutineContextExpr(
+        T, Loc, Loc, /*Param=*/nullptr, Loc, /*IsPlaceholder=*/false);
+    Enclosing->CoroutineContextUses.push_back(Init);
+    VarDecl *V = createLambdaInitCaptureVarDecl(
+        Loc, T, SourceLocation(), Id, VarDecl::CInit, Init, CallOp);
+    V->setImplicit();
+    addInitCapture(LSI, V, /*ByRef=*/false);
+    return V;
+  };
+
+  // The call operator of a generic lambda: a use may appear only in an
+  // instantiation, after the captures are fixed. Capture the context now if
+  // the body may use it.
+  if (CallOp->isDependentContext()) {
+    if (!CanCapture)
+      return;
+    if (Uses.empty()) {
+      PotentialContextUseFinder Finder;
+      if (Body)
+        Finder.TraverseStmt(Body);
+      if (!Finder.Found)
+        return;
+    }
+    SourceLocation Loc = LSI->IntroducerRange.getBegin();
+    QualType T = enclosingContextType(*this, CallOp, Loc);
+    if (!T.isNull() && !T->isDependentType())
+      FindOrCapture(T, Loc);
+    return;
+  }
+
+  for (CoroutineContextExpr *E : Uses) {
+    if (E->getType()->isDependentType())
+      continue;
+    SourceLocation Loc = E->getUseLoc();
+    VarDecl *V = FindOrCapture(E->getType(), Loc);
+    ExprResult Res;
+    if (V) {
+      EnterExpressionEvaluationContext Eval(
+          *this, ExpressionEvaluationContext::PotentiallyEvaluated);
+      Res = BuildDeclarationNameExpr(CXXScopeSpec(),
+                                     DeclarationNameInfo(Id, Loc), V);
+      if (!Res.isInvalid()) {
+        InitializedEntity Entity = InitializedEntity::InitializeParameter(
+            Context, E->getType(), /*Consumed=*/false);
+        Res = PerformCopyInitialization(Entity, Loc, Res.get());
+      }
+      if (!Res.isInvalid())
+        Res = MaybeCreateExprWithCleanups(Res);
+    } else {
+      Diag(Loc, diag::err_coroutine_context_not_coroutine) << CallOp;
+      Diag(Loc, CallOp->isFunctionTemplateSpecialization()
+                    ? diag::note_coroutine_context_generic_lambda
+                    : diag::note_coroutine_context_pass_explicitly);
+      Res = ExprError();
+    }
+    if (Res.isInvalid()) {
+      if (ParmVarDecl *P = E->getParam())
+        Diag(E->getBuiltinLoc(), diag::note_coroutine_context_default_argument)
+            << P
+            << dyn_cast<NamedDecl>(
+                   Decl::castFromDeclContext(P->getDeclContext()));
+      continue;
+    }
+    E->setResolvedExpr(Res.get());
+  }
+}
+
 void Sema::ResolveCoroutineContextUses(FunctionDecl *FD,
-                                       sema::FunctionScopeInfo *FSI) {
+                                       sema::FunctionScopeInfo *FSI,
+                                       Stmt *Body) {
   SmallVector<CoroutineContextExpr *, 2> Uses;
   std::swap(Uses, FSI->CoroutineContextUses);
+
+  if (!FSI->isCoroutine() && isLambdaWithCaptureDefault(FD))
+    if (auto *LSI = dyn_cast<sema::LambdaScopeInfo>(FSI)) {
+      ResolveCoroutineContextUsesInLambda(cast<CXXMethodDecl>(FD), LSI, Uses,
+                                          Body);
+      return;
+    }
+
   if (Uses.empty())
     return;
 
@@ -2402,6 +2606,8 @@ void Sema::ResolveCoroutineContextUses(FunctionDecl *FD,
       else
         Diag(E->getUseLoc(), diag::err_coroutine_context_outside_coroutine);
       Diag(E->getUseLoc(), diag::note_coroutine_context_pass_explicitly);
+      if (FD && isLambdaCallOperator(FD))
+        Diag(E->getUseLoc(), diag::note_coroutine_context_capture_default);
       NoteDefaultArgument(E);
     }
     return;

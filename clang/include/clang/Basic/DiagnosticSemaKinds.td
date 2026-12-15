@@ -13333,6 +13333,13 @@ def err_coroutine_context_no_member : Error<
   "the enclosing coroutine to declare the member 'context()'">;
 def note_coroutine_context_default_argument : Note<
   "in the default argument of parameter %0 of %1, used here">;
+def note_coroutine_context_capture_default : Note<
+  "a lambda with a capture-default ('[=]' or '[&]') takes the context of the "
+  "enclosing coroutine; or capture it: "
+  "'[ctx = __builtin_current_coroutine_context()]'">;
+def note_coroutine_context_generic_lambda : Note<
+  "the generic lambda did not capture the context where it was defined; "
+  "capture it explicitly">;
 def warn_always_inline_coroutine : Warning<
   "this coroutine may be split into pieces; not every piece is guaranteed to be inlined"
   >,

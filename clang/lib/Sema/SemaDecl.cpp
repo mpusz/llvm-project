@@ -16975,8 +16975,12 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
 
   // Uses of __builtin_current_coroutine_context(): only now is it known whether
   // this function is a coroutine.
-  if (!FSI->CoroutineContextUses.empty() && !(FD && FD->hasSkippedBody()))
-    ResolveCoroutineContextUses(FD, FSI);
+  // A generic lambda with a capture-default may name the context only in an
+  // instantiation; its captures are fixed here.
+  if ((!FSI->CoroutineContextUses.empty() ||
+       (FD && isLambdaCallOperator(FD) && FD->getDescribedFunctionTemplate())) &&
+      !(FD && FD->hasSkippedBody()))
+    ResolveCoroutineContextUses(FD, FSI, Body);
 
   // If we skip function body, we can't tell if a function is a coroutine.
   if (getLangOpts().Coroutines && FD && !FD->hasSkippedBody()) {
